@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Asistente de Accesibilidad Digital</title>
+    <style>
+        body { font-family: Arial, sans-serif; max-width: 800px; margin: 40px auto; padding: 20px; }
+        h1 { color: #232f3e; }
+        select, input, button { font-size: 16px; margin: 10px 0; padding: 10px; width: 100%; }
+        button { background: #ff9900; color: white; border: none; cursor: pointer; border-radius: 5px; }
+        button:hover { background: #e88a00; }
+        #resultado { background: #f4f4f4; padding: 20px; border-radius: 8px; margin-top: 20px; white-space: pre-wrap; }
+        audio { width: 100%; margin-top: 15px; }
+    </style>
+</head>
+<body>
+    <h1>🔍 Asistente de Accesibilidad Digital</h1>
+    <p>Sube una imagen de cualquier pantalla, formulario o documento y te explicamos cómo usarlo.</p>
+
+    <label for="tipo">¿Qué tipo de imagen es?</label>
+    <select id="tipo">
+        <option value="general">General</option>
+        <option value="formulario">Formulario web</option>
+        <option value="pantalla">Pantalla / Interfaz</option>
+        <option value="documento">Documento</option>
+    </select>
+
+    <label for="imagen">Selecciona una imagen:</label>
+    <input type="file" id="imagen" accept="image/*">
+
+    <button onclick="analizarTexto()">📝 Obtener descripción en texto</button>
+    <button onclick="analizarAudio()">🔊 Obtener descripción en audio</button>
+
+    <div id="resultado" style="display:none"></div>
+    <audio id="audio" controls style="display:none"></audio>
+
+    <script>
+        async function analizarTexto() {
+            const imagen = document.getElementById("imagen").files[0];
+            const tipo = document.getElementById("tipo").value;
+            if (!imagen) { alert("Por favor selecciona una imagen"); return; }
+
+            document.getElementById("resultado").style.display = "block";
+            document.getElementById("resultado").textContent = "Analizando imagen...";
+
+            const formData = new FormData();
+            formData.append("imagen", imagen);
+            formData.append("tipo", tipo);
+
+            const resp = await fetch("/analizar", { method: "POST", body: formData });
+            const data = await resp.json();
+
+            document.getElementById("resultado").textContent = data.descripcion || data.error;
+        }
+
+        async function analizarAudio() {
+            const imagen = document.getElementById("imagen").files[0];
+            const tipo = document.getElementById("tipo").value;
+            if (!imagen) { alert("Por favor selecciona una imagen"); return; }
+
+            document.getElementById("resultado").style.display = "block";
+            document.getElementById("resultado").textContent = "Generando audio...";
+
+            const formData = new FormData();
+            formData.append("imagen", imagen);
+            formData.append("tipo", tipo);
+
+            const resp = await fetch("/audio", { method: "POST", body: formData });
+            const blob = await resp.blob();
+            const url = URL.createObjectURL(blob);
+
+            const audioEl = document.getElementById("audio");
+            audioEl.src = url;
+            audioEl.style.display = "block";
+            audioEl.play();
+
+            document.getElementById("resultado").textContent = "Audio listo. Reproduciendo...";
+        }
+    </script>
+</body>
+</html>
