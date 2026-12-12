@@ -1,0 +1,26 @@
+[
+  {
+    "id": "sena-formacion-gratuita",
+    "institution": "Servicio Nacional de Aprendizaje (SENA)",
+    "topic": "Gratuidad de formación",
+    "verified_information": "La formación titulada y complementaria ofrecida por el SENA es gratuita.",
+    "official_url": "https://oferta.senasofiaplus.edu.co/",
+    "verified_at": null,
+    "scope": "Inscripción y formación de cursos ofrecidos en canales oficiales del SENA.",
+    "status": "verified",
+    "exceptions": [],
+    "keywords": ["sena", "sofía plus", "sofia plus", "matrícula", "matricula", "curso", "inscripción", "inscripcion", "formación", "formacion"]
+  },
+  {
+    "id": "sena-canales-inscripcion",
+    "institution": "Servicio Nacional de Aprendizaje (SENA)",
+    "topic": "Canales oficiales de inscripción",
+    "verified_information": "Utiliza únicamente Sofia Plus y los canales oficiales publicados por el SENA. Evita intermediarios que soliciten pagos o datos sensibles.",
+    "official_url": "https://oferta.senasofiaplus.edu.co/",
+    "verified_at": null,
+    "scope": "Orientación general para consultar cursos e inscripciones.",
+    "status": "verified",
+    "exceptions": [],
+    "keywords": ["sena", "sofía plus", "sofia plus", "inscripción", "inscripcion", "curso", "intermediario", "estafa"]
+  }
+]

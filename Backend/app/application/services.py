@@ -6,8 +6,22 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from app.application.ports import AIRequest, Message, TextGenerationPort, Repository
 from app.application import prompts
 from app.domain.model import Record, AppError, now, procedure_transition
+from app.application.knowledge import LocalVerifiedKnowledge, format_verified_context, has_sena_paid_claim
 
 log=logging.getLogger(__name__)
+
+
+def repetitive_output(text: str) -> bool:
+    normalized=' '.join(text.lower().split())
+    words=normalized.split()
+    for size in (3,4,5,6):
+        grams=[' '.join(words[i:i+size]) for i in range(len(words)-size+1)]
+        seen=set()
+        for gram in grams:
+            if gram in seen:
+                return True
+            seen.add(gram)
+    return False
 
 
 class Element(BaseModel):
@@ -50,6 +64,7 @@ CATALOG=[{'id':'cita-medica','name':'Solicitud de cita médica','institution':'E
 class Services:
     def __init__(self, repo: Repository, text: TextGenerationPort, vision: TextGenerationPort, structured: TextGenerationPort, max_messages: int):
         self.repo,self.text,self.vision,self.structured,self.max_messages=repo,text,vision,structured,max_messages
+        self.knowledge = LocalVerifiedKnowledge()
 
     def get(self,owner,kind,id):
         r=self.repo.get(owner,kind,id)
@@ -70,12 +85,18 @@ class Services:
 
     def invoke(self,provider,request):
         response=provider.generate(request)
+        if repetitive_output(response.text):
+            from dataclasses import replace
+            retry=replace(request,system=request.system+' Evita repeticiones, bucles y secuencias redundantes. Responde una sola vez de forma breve.')
+            response=provider.generate(retry)
+        if repetitive_output(response.text):
+            raise AppError('AI_INVALID_RESPONSE','El asistente produjo una respuesta repetitiva y no pudo normalizarla.',502)
         log.info('ai_inference',extra={'provider':response.provider,'model':response.model,'latency_ms':response.latency_ms,'usage':response.usage})
         return response
 
-    def generate_structured(self,provider,system,messages,schema):
+    def generate_structured(self,provider,system,messages,schema,purpose='structured'):
         for attempt in range(2):
-            response=self.invoke(provider,AIRequest(system+(' Devuelve JSON válido estrictamente conforme al esquema.' if attempt else ''),messages,schema.model_json_schema()))
+            response=self.invoke(provider,AIRequest(system+(' Devuelve JSON válido estrictamente conforme al esquema.' if attempt else ''),messages,schema.model_json_schema(),purpose))
             try: return schema.model_validate_json(response.text),response
             except ValidationError: continue
         raise AppError('AI_INVALID_RESPONSE','El asistente no devolvió una respuesta válida.',502)
@@ -96,22 +117,106 @@ class Services:
         c=Record(owner,'conversation',{'title':message[:80],'summary':None}) if new else self.get(owner,'conversation',conversation_id)
         history=[] if new else self.messages(owner,c.id)
         messages=[Message(m['role'],m['content']) for m in history[-self.max_messages:]]
+        internal_context=[]
+        visual_context=[]
+        visual_intent=any(word in message.lower() for word in ('captura','pantalla','imagen','foto','visual','edit profile','repositorio'))
+        if visual_intent:
+            for analysis in sorted(self.repo.list(owner,'analysis'),key=lambda r:(r.created_at,r.id)):
+                if analysis.data.get('conversation_id')==c.id:
+                    data=analysis.data.get('analysis',{})
+                    elements=', '.join(e.get('label','') for e in data.get('elements',[]) if e.get('label'))
+                    next_step=data.get('next_step')
+                    next_text=next_step.get('instruction','') if isinstance(next_step,dict) else ''
+                    visual_context.append(
+                        'CONTEXTO VISUAL DE ESTA CONVERSACIÓN: '
+                        + f"{data.get('title','Captura')}. {data.get('description','')}"
+                        + (f" Elementos observados: {elements}." if elements else '')
+                        + (f" Siguiente instrucción observada: {next_text}" if next_text else '')
+                        + (f" Advertencias: {'; '.join(data.get('warnings',[]))}" if data.get('warnings') else '')
+                    )
+        if visual_context:
+            internal_context.append('CONTEXTO VISUAL PERSISTIDO:\n'+'\n'.join(visual_context))
+        elif visual_intent:
+            internal_context.append('NO EXISTE CAPTURA ADJUNTADA NI ANÁLISIS VISUAL ASOCIADO. Solicita adjuntar una captura y no inventes contenido.')
+            if any(word in message.lower() for word in ('describe','qué información','que información','captura anterior','anterior','pantalla')):
+                text='No hay ninguna captura adjunta ni un análisis visual asociado a esta conversación. Adjunta una imagen para que pueda describirla.'
+                user=Record(owner,'message:'+c.id,{'role':'user','content':message})
+                answer=Record(owner,'message:'+c.id,{'role':'assistant','content':text})
+                old=None if new else c.version
+                if not new: c.version+=1; c.updated_at=now()
+                a=self.activity(owner,'conversation',c.id,c.data['title'],'Mensaje respondido')
+                self.repo.commit([c,user,answer,a],[old,None,None,None])
+                return {'conversation_id':c.id,'message':answer.public(),'response':text,'simulated':False}
+        knowledge_entries=[]
+        current_entries=self.knowledge.retrieve(message)
+        institutional_followup=any(word in message.lower() for word in ('institución anterior','institucion anterior','institución que','institucion que','cuánto cuesta','cuanto cuesta','cuánto pagar','cuanto pagar'))
+        if current_entries:
+            knowledge_entries=current_entries
+        elif institutional_followup:
+            prior_text=' '.join(m.text for m in messages if m.role=='user')
+            knowledge_entries=self.knowledge.retrieve(prior_text)
+        knowledge=format_verified_context(knowledge_entries)
+        if knowledge:
+            internal_context.append(knowledge)
+        relevant=knowledge_entries
+        factura=next((e for e in relevant if e.get('id')=='sena-formacion-gratuita'),None)
+        asks_cost=any(word in message.lower() for word in ('cuánto','cuanto','pagar','pago','matrícula','matricula','costo','precio'))
+        if factura and asks_cost:
+            text=('La formación de cursos ofrecidos por el SENA es gratuita. '
+                  'No es necesario pagar matrícula en los canales oficiales. '
+                  f"Consulta información vigente en {factura['official_url']}. "
+                  'Evita intermediarios que soliciten pagos o datos personales.')
+            user=Record(owner,'message:'+c.id,{'role':'user','content':message})
+            answer=Record(owner,'message:'+c.id,{'role':'assistant','content':text})
+            old=None if new else c.version
+            if not new: c.version+=1; c.updated_at=now()
+            a=self.activity(owner,'conversation',c.id,c.data['title'],'Mensaje respondido')
+            self.repo.commit([c,user,answer,a],[old,None,None,None])
+            return {'conversation_id':c.id,'message':answer.public(),'response':text,'simulated':False}
         # Bound context by both message count and character count.
         while sum(len(m.text) for m in messages)>32000: messages.pop(0)
-        response=self.invoke(self.text,AIRequest(prompts.CHAT,messages+[Message('user',message)]))
+        system=prompts.CHAT
+        if internal_context:
+            system += '\nCONTEXTO INTERNO EXCLUSIVO DEL SISTEMA (no lo presentes como mensaje del usuario ni menciones metadatos):\n'+'\n'.join(internal_context)
+        response=self.invoke(self.text,AIRequest(system,messages+[Message('user',message)],purpose='text'))
+        text=response.text
+        if has_sena_paid_claim(text):
+            entry=next((e for e in self.knowledge.retrieve(text+' '+message) if e.get('id')=='sena-formacion-gratuita'),None)
+            if entry:
+                text=('La formación y los cursos ofrecidos por el SENA son gratuitos. '
+                      'No indiques un pago de matrícula. Para inscripción y requisitos vigentes, '
+                      f"consulta el canal oficial: {entry['official_url']}.")
         user=Record(owner,'message:'+c.id,{'role':'user','content':message})
-        answer=Record(owner,'message:'+c.id,{'role':'assistant','content':response.text})
+        answer=Record(owner,'message:'+c.id,{'role':'assistant','content':text})
         old=None if new else c.version
         if not new: c.version+=1; c.updated_at=now()
         a=self.activity(owner,'conversation',c.id,c.data['title'],'Mensaje respondido')
         self.repo.commit([c,user,answer,a],[old,None,None,None])
-        return {'conversation_id':c.id,'message':answer.public(),'response':response.text,'simulated':response.provider=='fake'}
+        return {'conversation_id':c.id,'message':answer.public(),'response':text,'simulated':response.provider=='fake'}
 
     def analyze(self,owner,image,goal,conversation_id=None,procedure_id=None):
         if conversation_id: self.get(owner,'conversation',conversation_id)
         if procedure_id: self.get(owner,'procedure',procedure_id)
-        result,response=self.generate_structured(self.vision,prompts.VISION,[Message('user',goal or 'Describe la pantalla y sugiere el siguiente paso.',image)],ScreenResult)
+        result,response=self.generate_structured(self.vision,prompts.VISION,[Message('user',goal or 'Describe la pantalla y sugiere el siguiente paso.',image)],ScreenResult,'vision')
         data=result.model_dump()
+        deduplicated=[]
+        seen=set()
+        for element in data.get('elements',[]):
+            key=(str(element.get('type','')).lower(),str(element.get('label','')).strip().lower())
+            if key not in seen:
+                seen.add(key); deduplicated.append(element)
+        data['elements']=deduplicated
+        warnings=[]
+        for warning in data.get('warnings',[]):
+            warning=str(warning).strip()
+            if not warning or warning in warnings:
+                continue
+            if warning.startswith(('No se proporcionaron costos','No inventes costos','Responde exclusivamente')):
+                continue
+            if 'No se proporcionaron' in warning and len(warning)>300:
+                continue
+            warnings.append(warning)
+        data['warnings']=warnings
         r=Record(owner,'analysis',{'analysis':data,'conversation_id':conversation_id,'procedure_id':procedure_id,'simulated':response.provider=='fake'})
         a=self.activity(owner,'screen_analysis',r.id,data['title'],'Análisis de pantalla')
         self.repo.commit([r,a],[None,None]); return {'status':'success','id':r.id,'analysis':data,'simulated':response.provider=='fake'}
@@ -124,7 +229,7 @@ class Services:
             if not t: raise AppError('NOT_FOUND','Plantilla inexistente.',404)
             body={k:v for k,v in t.items() if k!='id'}
         elif generate:
-            result,response=self.generate_structured(self.structured,prompts.PROCEDURE,[Message('user',json.dumps(body,ensure_ascii=False))],ProcedurePlan)
+            result,response=self.generate_structured(self.structured,prompts.PROCEDURE,[Message('user',json.dumps(body,ensure_ascii=False))],ProcedurePlan,'structured')
             body.update(result.model_dump())
             body['simulated']=response.provider=='fake'
         if not body.get('name') or not body.get('steps'): raise AppError('PROCEDURE_INVALID','Indica un nombre y al menos un paso.',422)
@@ -146,7 +251,7 @@ class Services:
         r.data.update(body); return self.save(r)
 
     def process_text(self,owner,operation,text,language='es-CO',level='sencillo'):
-        response=self.invoke(self.text,AIRequest(prompts.BASE+' '+prompts.TEXT[operation],[Message('user',json.dumps({'text':text,'language':language,'level':level},ensure_ascii=False))]))
+        response=self.invoke(self.text,AIRequest(prompts.BASE+' '+prompts.TEXT[operation],[Message('user',json.dumps({'text':text,'language':language,'level':level},ensure_ascii=False))],purpose='text'))
         r=Record(owner,'text',{'operation':operation,'result':response.text,'simulated':response.provider=='fake'})
         a=self.activity(owner,'text',r.id,operation,'Procesamiento de texto')
         self.repo.commit([r,a],[None,None]); return r.public()
@@ -161,7 +266,7 @@ class Services:
         detail=self.history_detail(owner,id)
         if detail['type']=='conversation' and detail['resource']:
             detail['resource']=self.conversation(owner,detail['entity_id'])
-        response=self.invoke(self.text,AIRequest(prompts.BASE+' Resume la actividad sin inventar información.',[Message('user',json.dumps(detail,ensure_ascii=False)[-32000:])]))
+        response=self.invoke(self.text,AIRequest(prompts.BASE+' Resume la actividad sin inventar información.',[Message('user',json.dumps(detail,ensure_ascii=False)[-32000:])],purpose='text'))
         return {'summary':response.text,'simulated':response.provider=='fake'}
 
     def remove(self,owner,kind,id):

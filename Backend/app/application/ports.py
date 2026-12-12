@@ -16,6 +16,7 @@ class AIRequest:
     system: str
     messages: list[Message]
     schema: dict[str, Any] | None = None
+    purpose: str = 'text'
 
 
 @dataclass(frozen=True)

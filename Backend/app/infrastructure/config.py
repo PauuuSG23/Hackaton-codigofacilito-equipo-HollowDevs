@@ -12,10 +12,22 @@ class Settings(BaseSettings):
     ai_structured_provider: str = ''
     ollama_base_url: str = 'http://localhost:11434'
     ollama_model: str = 'qwen2.5vl:3b'
+    ollama_text_model: str = ''
+    ollama_vision_model: str = ''
+    ollama_structured_model: str = ''
     aws_region: str = 'us-east-1'
     bedrock_model_id: str = 'us.amazon.nova-2-lite-v1:0'
+    bedrock_text_model_id: str = ''
+    bedrock_vision_model_id: str = ''
+    bedrock_structured_model_id: str = ''
     ai_temperature: float = Field(.3, ge=0, le=1)
     ai_max_output_tokens: int = Field(2048, ge=1, le=8192)
+    ai_text_max_output_tokens: int = Field(1024, ge=128, le=4096)
+    ai_vision_max_output_tokens: int = Field(2048, ge=128, le=4096)
+    ai_structured_max_output_tokens: int = Field(1024, ge=128, le=4096)
+    ai_repeat_penalty: float = Field(1.1, ge=1.0, le=2.0)
+    ai_top_p: float = Field(0.9, ge=0.1, le=1.0)
+    ai_top_k: int = Field(40, ge=1, le=100)
     ai_timeout_seconds: float = Field(120, gt=0, le=300)
     ai_max_retries: int = Field(2, ge=0, le=3)
     ai_max_concurrent_requests: int = Field(2, ge=1, le=32)

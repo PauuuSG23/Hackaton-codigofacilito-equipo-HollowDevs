@@ -35,6 +35,7 @@ export interface ChatMessage {
 
 export interface Conversation {
   id: string;
+  backendId?: string;
   title: string;
   createdAt: string;
   updatedAt: string;
@@ -96,6 +97,7 @@ export type TramiteIcon = 'medical' | 'graduation' | 'certificate' | 'document';
 export type Difficulty = 'Baja' | 'Media' | 'Alta';
 
 export interface TramiteStep {
+  id?: string;
   title: string;
   short: string;
   explanation: string;

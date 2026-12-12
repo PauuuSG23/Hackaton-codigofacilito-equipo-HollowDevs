@@ -7,6 +7,37 @@ import { cn } from '../../utils/cn';
  * Renderiza el formato ligero de las respuestas del asistente SIN usar innerHTML:
  *   1. listas numeradas   - viñetas   **negrita**   [enlace](url)
  */
+export const normalizeOrderedItem = (item: string): string =>
+  item
+    .replace(/^\s*\*\*Paso\s+\d+\s*(?:[:.\-–—])?\*\*\s*/i, '')
+    .replace(/^\s*Paso\s+\d+\s*(?:[:.\-–—])?\s*/i, '')
+    .replace(/^\s*\*\*Paso\s+\d+\s*(?:[:.\-–—])?\*\*\s*/i, '')
+    .replace(/^\s*\*\*([^*]+)\*\*\s*:\s*/i, '$1: ')
+    .replace(/^\s*\*\*([^*:]+):\*\*\s*/i, '$1: ')
+    .replace(/^\s*\d+\s*(?:[:.\-–—])\s*/, '')
+    .trim();
+
+const orderedLine = (line: string): string | null => {
+  const match = line.match(/^\s*(\d+)[.)]\s+(.*)$/);
+  return match ? match[2] : null;
+};
+
+const isProceduralCardList = (items: string[]): boolean => {
+  if (items.length < 2) return false;
+  const text = items.join(' ').toLocaleLowerCase();
+  if (items.every((item) => /^[\p{L}\p{N}_.-]+$/u.test(item.trim()))) return false;
+  if (/\bpaso\s+\d+\b/i.test(text)) return true;
+  if (/^(abre|consulta|selecciona|inscríbete|inscribete|verifica|confirma|completa|busca|elige|solicita|visita|entra|escoge)/i.test(text)) return true;
+  return items.every((item) =>
+    /^(abre|consult[a-z]*|seleccion[a-z]*|inscrib[a-z]*|verific[a-z]*|confirma|complet[a-z]*|busca|elige|solicita|visita|entra|escoge)/i.test(item),
+  );
+};
+
+export const parseOrderedItems = (lines: string[]): string[] =>
+  lines
+    .filter((line) => /^\s*\d+\.\s+/.test(line))
+    .map((line) => normalizeOrderedItem(line.replace(/^\s*\d+\.\s+/, '')));
+
 const inline = (text: string, keyBase: string): ReactNode[] => {
   const out: ReactNode[] = [];
   const re = /(\*\*(.+?)\*\*)|(\[(.+?)\]\((.+?)\))/g;
@@ -49,22 +80,43 @@ export function RichText({ text, className }: { text: string; className?: string
   let i = 0;
   while (i < lines.length) {
     const line = lines[i];
-    if (/^\s*\d+\.\s+/.test(line)) {
+    if (orderedLine(line) !== null) {
       const items: string[] = [];
-      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*\d+\.\s+/, ''));
-      blocks.push(
-        <ol key={`ol${i}`} className="my-1.5 space-y-1.5">
-          {items.map((it, k) => (
-            <li key={k} className="flex gap-2.5">
-              <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-grad-primary text-xs font-bold text-primary-fg" aria-hidden>
-                {k + 1}
-              </span>
-              <span className="sr-only">Paso {k + 1}: </span>
-              <span>{inline(it, `ol${i}-${k}`)}</span>
-            </li>
-          ))}
-        </ol>,
-      );
+      while (i < lines.length) {
+        const current = orderedLine(lines[i]);
+        if (current !== null) {
+          items.push(normalizeOrderedItem(current));
+          i++;
+          while (i < lines.length && !lines[i].trim()) i++;
+          continue;
+        }
+        if (i < lines.length && lines[i].trim() && !orderedLine(lines[i])) break;
+        i++;
+      }
+      const procedural = isProceduralCardList(items);
+      if (procedural) {
+        blocks.push(
+          <ol key={`ol${i}`} className="my-1.5 space-y-1.5">
+            {items.map((it, k) => (
+              <li key={k} className="flex gap-2.5">
+                <span className="mt-0.5 grid h-6 w-6 shrink-0 place-items-center rounded-full bg-grad-primary text-xs font-bold text-primary-fg" aria-hidden>
+                  {k + 1}
+                </span>
+                <span className="sr-only">Paso {k + 1}: </span>
+                <span>{inline(it, `ol${i}-${k}`)}</span>
+              </li>
+            ))}
+          </ol>,
+        );
+      } else {
+        blocks.push(
+          <ol key={`ol${i}`} className="my-1.5 list-decimal space-y-1 pl-7">
+            {items.map((it, k) => (
+              <li key={k}>{inline(it, `ol${i}-${k}`)}</li>
+            ))}
+          </ol>,
+        );
+      }
       continue;
     }
     if (/^\s*[-•]\s+/.test(line)) {

@@ -1,21 +1,23 @@
 from datetime import datetime
 from io import BytesIO
 from typing import Annotated
-from fastapi import APIRouter, Depends, Request, Header, UploadFile, File, Form, Query, Response
+from fastapi import APIRouter, Depends, Request, UploadFile, File, Form, Query, Response
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, ConfigDict
 from PIL import Image, ImageOps, UnidentifiedImageError
 from app.domain.model import AppError, Record
 import secrets, hashlib, hmac, time
 
 router=APIRouter(prefix='/api')
+bearer_auth=HTTPBearer(auto_error=False)
 
 
 def service(request: Request): return request.app.state.container.services
 
 
-def owner(request: Request, authorization: Annotated[str | None,Header()] = None):
-    if not authorization or not authorization.startswith('Bearer '): raise AppError('SESSION_REQUIRED','Inicia una sesión.',401)
-    token=authorization[7:]
+def owner(request: Request, credentials: Annotated[HTTPAuthorizationCredentials | None,Depends(bearer_auth)] = None):
+    if not credentials or credentials.scheme.lower()!='bearer': raise AppError('SESSION_REQUIRED','Inicia una sesión.',401)
+    token=credentials.credentials
     if len(token)>200: raise AppError('SESSION_INVALID','Sesión inválida.',401)
     try:
         id, expiry, signature=token.split('.')

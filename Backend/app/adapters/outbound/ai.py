@@ -16,16 +16,26 @@ class Ollama:
     def ready(self):
         response = self.client.get('/api/tags', timeout=3)
         response.raise_for_status()
-        return any(x.get('name') == self.s.ollama_model or x.get('model') == self.s.ollama_model for x in response.json().get('models', []))
+        names={self.s.ollama_model,self.s.ollama_text_model,self.s.ollama_vision_model,self.s.ollama_structured_model}
+        names={name for name in names if name}
+        available={x.get('name') or x.get('model') for x in response.json().get('models',[])}
+        return bool(names & available)
 
     def generate(self, request: AIRequest):
+        model=self.s.ollama_model
+        if request.purpose=='text' and getattr(self.s,'ollama_text_model',''): model=self.s.ollama_text_model
+        if request.purpose=='vision' and getattr(self.s,'ollama_vision_model',''): model=self.s.ollama_vision_model
+        if request.purpose=='structured' and getattr(self.s,'ollama_structured_model',''): model=self.s.ollama_structured_model
         messages = [{'role':'system','content':request.system}]
         for m in request.messages:
             item = {'role':m.role,'content':m.text}
             if m.image: item['images'] = [base64.b64encode(m.image).decode('ascii')]
             messages.append(item)
-        payload = {'model': self.s.ollama_model, 'messages': messages, 'stream':False,
-                   'options': {'temperature':self.s.ai_temperature,'num_predict':self.s.ai_max_output_tokens}}
+        max_tokens={'text':self.s.ai_text_max_output_tokens,'vision':self.s.ai_vision_max_output_tokens,'structured':self.s.ai_structured_max_output_tokens}.get(request.purpose,self.s.ai_max_output_tokens)
+        payload = {'model': model, 'messages': messages, 'stream':False,
+                   'options': {'temperature':self.s.ai_temperature,'num_predict':max_tokens,
+                               'repeat_penalty':self.s.ai_repeat_penalty,'top_p':self.s.ai_top_p,'top_k':self.s.ai_top_k,
+                               'repeat_last_n':64}}
         if request.schema: payload['format'] = request.schema
         start = time.monotonic()
         if not self.limit.acquire(blocking=False): raise AppError('AI_BUSY','El asistente está ocupado.',429)
@@ -33,7 +43,7 @@ class Ollama:
             for attempt in range(self.s.ai_max_retries + 1):
                 try:
                     if any(m.image for m in request.messages):
-                        cap = self.client.post('/api/show',json={'model':self.s.ollama_model})
+                        cap = self.client.post('/api/show',json={'model':model})
                         cap.raise_for_status()
                         if 'vision' not in cap.json().get('capabilities', []):
                             raise AppError('VISION_UNSUPPORTED','El modelo configurado no admite imágenes.',503)
@@ -42,7 +52,7 @@ class Ollama:
                     data = r.json()
                     text = data['message']['content']
                     if not isinstance(text,str) or not text.strip(): raise ValueError('empty response')
-                    return AIResponse(text,'ollama',self.s.ollama_model,round((time.monotonic()-start)*1000),
+                    return AIResponse(text,'ollama',model,round((time.monotonic()-start)*1000),
                                       {k:int(data[k]) for k in ('prompt_eval_count','eval_count') if k in data})
                 except httpx.TimeoutException as e:
                     raise AppError('AI_TIMEOUT','El asistente tardó demasiado.',504) from e
@@ -78,6 +88,11 @@ class Bedrock:
     def generate(self, request):
         from botocore.exceptions import ClientError, ReadTimeoutError, ConnectTimeoutError, BotoCoreError
         system=request.system
+        model_id=self.s.bedrock_model_id
+        if request.purpose=='text' and getattr(self.s,'bedrock_text_model_id',''): model_id=self.s.bedrock_text_model_id
+        if request.purpose=='vision' and getattr(self.s,'bedrock_vision_model_id',''): model_id=self.s.bedrock_vision_model_id
+        if request.purpose=='structured' and getattr(self.s,'bedrock_structured_model_id',''): model_id=self.s.bedrock_structured_model_id
+        max_tokens={'text':self.s.ai_text_max_output_tokens,'vision':self.s.ai_vision_max_output_tokens,'structured':self.s.ai_structured_max_output_tokens}.get(request.purpose,self.s.ai_max_output_tokens)
         if request.schema: system += '\nDevuelve exclusivamente JSON válido, sin Markdown, según este esquema: '+json.dumps(request.schema,ensure_ascii=False)
         messages=[]
         for m in request.messages:
@@ -87,11 +102,11 @@ class Bedrock:
         start=time.monotonic()
         if not self.limit.acquire(blocking=False): raise AppError('AI_BUSY','El asistente está ocupado.',429)
         try:
-            result=self.client.converse(modelId=self.s.bedrock_model_id,system=[{'text':system}],messages=messages,
-                                        inferenceConfig={'maxTokens':self.s.ai_max_output_tokens,'temperature':self.s.ai_temperature})
+            result=self.client.converse(modelId=model_id,system=[{'text':system}],messages=messages,
+                                        inferenceConfig={'maxTokens':max_tokens,'temperature':self.s.ai_temperature})
             text=''.join(b.get('text','') for b in result['output']['message']['content'])
             if not text.strip(): raise ValueError('empty response')
-            return AIResponse(text,'bedrock',self.s.bedrock_model_id,round((time.monotonic()-start)*1000),
+            return AIResponse(text,'bedrock',model_id,round((time.monotonic()-start)*1000),
                               {k:int(v) for k,v in result.get('usage',{}).items() if isinstance(v,int)})
         except (ReadTimeoutError,ConnectTimeoutError) as e: raise AppError('AI_TIMEOUT','El asistente tardó demasiado.',504) from e
         except ClientError as e:

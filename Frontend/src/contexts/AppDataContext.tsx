@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildDemoAnalyses, buildDemoConversations, buildDemoReadings } from '../data/demoSeed';
 import { buildDemoTramites } from '../data/tramites';
-import { fetchTramites, patchTramite } from '../services';
+import { completeTramiteStep, continueTramite, deleteConversation as deleteBackendConversation, deleteHistoryItem, deleteTramite as deleteBackendTramite, fetchConversation, fetchConversations, fetchHistory, fetchTramites, finishTramite } from '../services';
 import type { AnalysisRound, AnalysisSession, ChatMessage, Conversation, ReadingSession, Tramite } from '../types';
 import { uid } from '../utils/id';
 import { storage } from '../utils/storage';
@@ -38,6 +38,7 @@ interface Ctx extends AppData {
   createConversation: (opts?: { title?: string; tramiteId?: string; greeting?: string }) => string;
   addMessage: (conversationId: string, msg: Omit<ChatMessage, 'id' | 'createdAt'> & { createdAt?: string }) => ChatMessage;
   deleteConversation: (id: string) => void;
+  setConversationBackendId: (id: string, backendId: string) => void;
   // Análisis
   createAnalysis: (goal: string) => string;
   addAnalysisRound: (id: string, round: Omit<AnalysisRound, 'id' | 'createdAt'>) => void;
@@ -81,19 +82,49 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
         }
       })
       .catch(() => notify('warning', 'No se pudieron cargar tus trámites del servidor', 'Mostramos los datos guardados en este dispositivo.'));
+    void fetchConversations()
+      .then(async (remote) => {
+        const restored = await Promise.all(remote.map(async (conversation) => {
+          const detail = await fetchConversation(conversation.id);
+          return {
+            id: conversation.id,
+            backendId: conversation.id,
+            title: detail.title,
+            createdAt: detail.created_at,
+            updatedAt: detail.updated_at,
+            messages: detail.messages.map((message) => ({
+              id: message.id,
+              role: message.role,
+              content: message.content,
+              createdAt: message.created_at,
+            })),
+          } as Conversation;
+        }));
+        setData((d) => ({ ...d, conversations: restored }));
+        setUsingDemoData(false);
+      })
+      .catch(() => notify('warning', 'No se pudieron recuperar tus conversaciones', 'Tus datos locales siguen disponibles.'));
   }, [status, notify]);
 
   const setTramite = useCallback((id: string, fn: (t: Tramite) => Tramite) => {
     setData((d) => ({ ...d, tramites: d.tramites.map((t) => (t.id === id ? fn(t) : t)) }));
   }, []);
 
-  const sync = useCallback(
-    (t: Tramite) => {
-      patchTramite(t.id, { completedSteps: t.completedSteps, status: t.status }).catch(() =>
-        notify('warning', 'Progreso guardado solo en este dispositivo', 'No pudimos sincronizar con el servidor.'),
-      );
+  const syncConfirmStep = useCallback(
+    async (t: Tramite) => {
+      if (status !== 'online') return;
+      const stepId = t.steps[t.completedSteps]?.id;
+      if (!stepId) return;
+      try {
+        const next = await (t.completedSteps === 0 ? continueTramite(t.id) : Promise.resolve(t));
+        await completeTramiteStep(t.id, stepId);
+        if (t.completedSteps >= t.steps.length) await finishTramite(t.id);
+        void next;
+      } catch {
+        notify('warning', 'Progreso guardado solo en este dispositivo', 'No pudimos sincronizar con el servidor.');
+      }
     },
-    [notify],
+    [status, notify],
   );
 
   // Referencia al estado más reciente para calcular cambios fuera del ciclo de render
@@ -107,9 +138,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       const updated = fn(current);
       if (!updated) return;
       setTramite(id, () => updated);
-      sync(updated);
+      if (status === 'online') void syncConfirmStep(updated);
     },
-    [setTramite, sync],
+    [setTramite, syncConfirmStep, status],
   );
 
   const confirmStep = useCallback<Ctx['confirmStep']>(
@@ -155,7 +186,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [setTramite],
   );
 
-  const deleteTramite = useCallback((id: string) => setData((d) => ({ ...d, tramites: d.tramites.filter((t) => t.id !== id) })), []);
+  const deleteTramite = useCallback((id: string) => {
+    setData((d) => ({ ...d, tramites: d.tramites.filter((t) => t.id !== id) }));
+    if (status === 'online') void deleteBackendTramite(id).catch(() => notify('warning', 'No se pudo eliminar del servidor', 'El trámite se eliminó solo de este dispositivo.'));
+  }, [status, notify]);
 
   const createConversation = useCallback<Ctx['createConversation']>((opts) => {
     const id = uid('conv');
@@ -167,8 +201,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       ...d,
       conversations: [{ id, title: opts?.title ?? 'Nueva conversación', createdAt: ts, updatedAt: ts, messages, tramiteId: opts?.tramiteId }, ...d.conversations],
     }));
+    // El backend crea la conversación en el primer /api/chat y devuelve
+    // conversation_id. Así no se crean conversaciones remotas duplicadas.
     return id;
-  }, []);
+  }, [status, notify]);
 
   const addMessage = useCallback<Ctx['addMessage']>((conversationId, msg) => {
     const full: ChatMessage = { ...msg, id: uid('m'), createdAt: msg.createdAt ?? now() };
@@ -184,7 +220,20 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     return full;
   }, []);
 
-  const deleteConversation = useCallback((id: string) => setData((d) => ({ ...d, conversations: d.conversations.filter((c) => c.id !== id) })), []);
+  const setConversationBackendId = useCallback((id: string, backendId: string) => {
+    setData((d) => ({
+      ...d,
+      conversations: d.conversations.map((c) => c.id === id ? { ...c, backendId } : c),
+    }));
+  }, []);
+
+  const deleteConversation = useCallback((id: string) => {
+    const conversation = dataRef.current.conversations.find((c) => c.id === id);
+    setData((d) => ({ ...d, conversations: d.conversations.filter((c) => c.id !== id) }));
+    if (status === 'online' && conversation?.backendId) {
+      void deleteBackendConversation(conversation.backendId).catch(() => notify('warning', 'No se pudo eliminar del servidor', 'La conversación se eliminó solo de este dispositivo.'));
+    }
+  }, [status, notify]);
 
   const createAnalysis = useCallback((goal: string) => {
     const id = uid('an');
@@ -219,7 +268,14 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   const clearHistory = useCallback(() => {
     setData((d) => ({ ...d, conversations: [], analyses: [], readings: [], tramites: d.tramites.map((t) => ({ ...t, log: [] })) }));
-  }, []);
+    if (status === 'online') {
+      void fetchHistory()
+        .then(async (items) => {
+          if (items) await Promise.all(items.map((item) => deleteHistoryItem(item.id)));
+        })
+        .catch(() => notify('warning', 'No se pudo vaciar todo el historial del servidor', 'Los datos locales se borraron.'));
+    }
+  }, [status, notify]);
 
   const restoreDemoData = useCallback(() => {
     setData(buildDemoData());
@@ -245,6 +301,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       createConversation,
       addMessage,
       deleteConversation,
+      setConversationBackendId,
       createAnalysis,
       addAnalysisRound,
       updateAnalysis,
@@ -255,7 +312,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       restoreDemoData,
       clearAllData,
     }),
-    [data, usingDemoData, getTramite, confirmStep, undoStep, logTramite, deleteTramite, createConversation, addMessage, deleteConversation, createAnalysis, addAnalysisRound, updateAnalysis, deleteAnalysis, saveReading, deleteReading, clearHistory, restoreDemoData, clearAllData],
+    [data, usingDemoData, getTramite, confirmStep, undoStep, logTramite, deleteTramite, createConversation, addMessage, deleteConversation, setConversationBackendId, createAnalysis, addAnalysisRound, updateAnalysis, deleteAnalysis, saveReading, deleteReading, clearHistory, restoreDemoData, clearAllData],
   );
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

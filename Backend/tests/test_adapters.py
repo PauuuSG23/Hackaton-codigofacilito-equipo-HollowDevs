@@ -46,7 +46,7 @@ def test_bedrock_protocol(monkeypatch):
     monkeypatch.setattr(boto3,'client',lambda *a,**k:client)
     p=Bedrock(s)
     response={'output':{'message':{'role':'assistant','content':[{'text':'hola'}]}},'stopReason':'end_turn','usage':{'inputTokens':1,'outputTokens':1,'totalTokens':2},'metrics':{'latencyMs':5}}
-    expected={'modelId':s.bedrock_model_id,'system':[{'text':'system'}],'messages':[{'role':'user','content':[{'text':'text'}]}],'inferenceConfig':{'maxTokens':s.ai_max_output_tokens,'temperature':s.ai_temperature}}
+    expected={'modelId':s.bedrock_model_id,'system':[{'text':'system'}],'messages':[{'role':'user','content':[{'text':'text'}]}],'inferenceConfig':{'maxTokens':s.ai_text_max_output_tokens,'temperature':s.ai_temperature}}
     with Stubber(client) as stub:
         stub.add_response('converse',response,expected)
         stub.add_client_error('converse','AccessDeniedException',expected_params=expected)
@@ -55,6 +55,34 @@ def test_bedrock_protocol(monkeypatch):
         assert err.value.status==503
         stub.assert_no_pending_responses()
     p.close()
+
+
+def test_independent_model_selection_for_ollama_and_bedrock(monkeypatch):
+    s=Settings(app_env='test',
+               ollama_text_model='text-model',
+               ollama_vision_model='vision-model',
+               ollama_structured_model='structured-model',
+               bedrock_text_model_id='bedrock-text',
+               bedrock_vision_model_id='bedrock-vision',
+               bedrock_structured_model_id='bedrock-structured')
+    seen=[]
+    def handler(req):
+        body=json.loads(req.content)
+        seen.append((req.url.path,body.get('model'),body.get('options',{})))
+        if req.url.path=='/api/show':
+            return httpx.Response(200,json={'capabilities':['vision']})
+        if req.url.path=='/api/tags':
+            return httpx.Response(200,json={'models':[]})
+        return httpx.Response(200,json={'message':{'content':'ok'}})
+    ollama=Ollama(s)
+    ollama.client.close()
+    ollama.client=httpx.Client(base_url=s.ollama_base_url,transport=httpx.MockTransport(handler))
+    assert ollama.generate(AIRequest('system',[Message('user','text')],purpose='text')).model=='text-model'
+    assert ollama.generate(AIRequest('system',[Message('user','image',b'x')],purpose='vision')).model=='vision-model'
+    assert ollama.generate(AIRequest('system',[Message('user','json')],purpose='structured')).model=='structured-model'
+    chat_models=[entry[1] for entry in seen if entry[0]=='/api/chat']
+    assert chat_models==['text-model','vision-model','structured-model']
+    ollama.close()
 
 
 def test_dynamo_wire_contract(monkeypatch):
