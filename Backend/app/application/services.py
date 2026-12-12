@@ -1,0 +1,173 @@
+import json
+import logging
+from uuid import uuid4
+from typing import Any
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from app.application.ports import AIRequest, Message, TextGenerationPort, Repository
+from app.application import prompts
+from app.domain.model import Record, AppError, now, procedure_transition
+
+log=logging.getLogger(__name__)
+
+
+class Element(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    type: str
+    label: str
+    location: str
+
+
+class NextStep(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    number: int = Field(ge=1)
+    title: str
+    instruction: str
+    requires_new_screenshot: bool
+
+
+class ScreenResult(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    title: str = Field(max_length=300)
+    description: str = Field(max_length=5000)
+    elements: list[Element] = Field(max_length=50)
+    next_step: NextStep | None
+    needs_clarification: bool
+    warnings: list[str] = Field(max_length=20)
+
+
+class ProcedurePlan(BaseModel):
+    model_config=ConfigDict(extra='forbid')
+    requirements: list[str] = Field(max_length=20)
+    documents: list[str] = Field(max_length=20)
+    steps: list[str] = Field(min_length=1,max_length=30)
+
+
+CATALOG=[{'id':'cita-medica','name':'Solicitud de cita médica','institution':'EPS o IPS correspondiente','description':'Orientación general para solicitar una cita.','requirements':['Consultar el canal oficial de tu prestador'],'documents':[],'steps':['Ingresa al canal oficial de tu EPS o IPS','Busca la opción de citas','Selecciona una opción disponible y confirma']},
+         {'id':'sena','name':'Inscripción a cursos del SENA','institution':'SENA','description':'Orientación general no verificada.','requirements':[],'documents':[],'steps':['Consulta la oferta educativa en un canal oficial','Revisa los requisitos del curso','Completa la inscripción si está disponible']},
+         {'id':'certificados','name':'Descarga de certificados','institution':'Institución correspondiente','description':'Orientación general no verificada.','requirements':[],'documents':[],'steps':['Ingresa al portal oficial','Busca la opción de certificados','Selecciona y descarga el documento'] }]
+
+
+class Services:
+    def __init__(self, repo: Repository, text: TextGenerationPort, vision: TextGenerationPort, structured: TextGenerationPort, max_messages: int):
+        self.repo,self.text,self.vision,self.structured,self.max_messages=repo,text,vision,structured,max_messages
+
+    def get(self,owner,kind,id):
+        r=self.repo.get(owner,kind,id)
+        if r is None: raise AppError('NOT_FOUND','No se encontró el recurso.',404)
+        return r
+
+    def list(self,owner,kind,limit=20,offset=0,status=None,activity_type=None,date_from=None,date_to=None):
+        rows=self.repo.list(owner,kind)
+        rows=[r for r in rows if (not status or r.data.get('status')==status) and (not activity_type or r.data.get('type')==activity_type) and (not date_from or r.created_at>=date_from) and (not date_to or r.created_at<=date_to)]
+        rows.sort(key=lambda r:(r.updated_at,r.id),reverse=True)
+        return {'items':[r.public() for r in rows[offset:offset+limit]],'total':len(rows),'limit':limit,'offset':offset}
+
+    def activity(self,owner,kind,entity_id,title,summary='',status='completed'):
+        return Record(owner,'activity',dict(type=kind,entity_id=entity_id,title=title,summary=summary,status=status))
+
+    def save(self,r):
+        old=r.version; r.version+=1; r.updated_at=now(); self.repo.commit([r],[old]); return r.public()
+
+    def invoke(self,provider,request):
+        response=provider.generate(request)
+        log.info('ai_inference',extra={'provider':response.provider,'model':response.model,'latency_ms':response.latency_ms,'usage':response.usage})
+        return response
+
+    def generate_structured(self,provider,system,messages,schema):
+        for attempt in range(2):
+            response=self.invoke(provider,AIRequest(system+(' Devuelve JSON válido estrictamente conforme al esquema.' if attempt else ''),messages,schema.model_json_schema()))
+            try: return schema.model_validate_json(response.text),response
+            except ValidationError: continue
+        raise AppError('AI_INVALID_RESPONSE','El asistente no devolvió una respuesta válida.',502)
+
+    def create_conversation(self,owner,title='Nueva conversación'):
+        r=Record(owner,'conversation',{'title':title,'summary':None})
+        self.repo.commit([r],[None]); return r.public()
+
+    def conversation(self,owner,id):
+        r=self.get(owner,'conversation',id)
+        return {**r.public(),'messages':self.messages(owner,id)}
+
+    def messages(self,owner,id):
+        return [m.public() for m in sorted(self.repo.list(owner,'message:'+id),key=lambda m:(m.created_at,m.id))]
+
+    def chat(self,owner,message,conversation_id=None):
+        new=not conversation_id
+        c=Record(owner,'conversation',{'title':message[:80],'summary':None}) if new else self.get(owner,'conversation',conversation_id)
+        history=[] if new else self.messages(owner,c.id)
+        messages=[Message(m['role'],m['content']) for m in history[-self.max_messages:]]
+        # Bound context by both message count and character count.
+        while sum(len(m.text) for m in messages)>32000: messages.pop(0)
+        response=self.invoke(self.text,AIRequest(prompts.CHAT,messages+[Message('user',message)]))
+        user=Record(owner,'message:'+c.id,{'role':'user','content':message})
+        answer=Record(owner,'message:'+c.id,{'role':'assistant','content':response.text})
+        old=None if new else c.version
+        if not new: c.version+=1; c.updated_at=now()
+        a=self.activity(owner,'conversation',c.id,c.data['title'],'Mensaje respondido')
+        self.repo.commit([c,user,answer,a],[old,None,None,None])
+        return {'conversation_id':c.id,'message':answer.public(),'response':response.text,'simulated':response.provider=='fake'}
+
+    def analyze(self,owner,image,goal,conversation_id=None,procedure_id=None):
+        if conversation_id: self.get(owner,'conversation',conversation_id)
+        if procedure_id: self.get(owner,'procedure',procedure_id)
+        result,response=self.generate_structured(self.vision,prompts.VISION,[Message('user',goal or 'Describe la pantalla y sugiere el siguiente paso.',image)],ScreenResult)
+        data=result.model_dump()
+        r=Record(owner,'analysis',{'analysis':data,'conversation_id':conversation_id,'procedure_id':procedure_id,'simulated':response.provider=='fake'})
+        a=self.activity(owner,'screen_analysis',r.id,data['title'],'Análisis de pantalla')
+        self.repo.commit([r,a],[None,None]); return {'status':'success','id':r.id,'analysis':data,'simulated':response.provider=='fake'}
+
+    def create_procedure(self,owner,body):
+        template_id=body.pop('template_id',None)
+        generate=body.pop('generate',False)
+        if template_id:
+            t=next((t for t in CATALOG if t['id']==template_id),None)
+            if not t: raise AppError('NOT_FOUND','Plantilla inexistente.',404)
+            body={k:v for k,v in t.items() if k!='id'}
+        elif generate:
+            result,response=self.generate_structured(self.structured,prompts.PROCEDURE,[Message('user',json.dumps(body,ensure_ascii=False))],ProcedurePlan)
+            body.update(result.model_dump())
+            body['simulated']=response.provider=='fake'
+        if not body.get('name') or not body.get('steps'): raise AppError('PROCEDURE_INVALID','Indica un nombre y al menos un paso.',422)
+        steps=[dict(id=str(uuid4()),order=i+1,title=s,instruction=s,status='pending',confirmed_at=None,requires_new_screenshot=False) for i,s in enumerate(body.pop('steps'))]
+        r=Record(owner,'procedure',{**body,'steps':steps,'status':'not_started','progress':0,'current_step':steps[0]['id'],'verified':False,'verification_note':'Orientación general no verificada.'})
+        a=self.activity(owner,'procedure',r.id,r.data['name'],status='pending')
+        self.repo.commit([r,a],[None,None]); return r.public()
+
+    def transition(self,owner,id,action,step_id=None):
+        r=self.get(owner,'procedure',id)
+        if not procedure_transition(r,action,step_id): return r.public()
+        old=r.version; r.version+=1; r.updated_at=now()
+        a=self.activity(owner,'procedure_step' if action=='complete_step' else 'procedure',r.id,r.data['name'],action,r.data['status'])
+        self.repo.commit([r,a],[old,None]); return r.public()
+
+    def edit_procedure(self,owner,id,body):
+        r=self.get(owner,'procedure',id)
+        if r.data['status'] in ('completed','cancelled'): raise AppError('INVALID_STATE','El trámite está cerrado.',409)
+        r.data.update(body); return self.save(r)
+
+    def process_text(self,owner,operation,text,language='es-CO',level='sencillo'):
+        response=self.invoke(self.text,AIRequest(prompts.BASE+' '+prompts.TEXT[operation],[Message('user',json.dumps({'text':text,'language':language,'level':level},ensure_ascii=False))]))
+        r=Record(owner,'text',{'operation':operation,'result':response.text,'simulated':response.provider=='fake'})
+        a=self.activity(owner,'text',r.id,operation,'Procesamiento de texto')
+        self.repo.commit([r,a],[None,None]); return r.public()
+
+    def history_detail(self,owner,id):
+        r=self.get(owner,'activity',id)
+        kind={'conversation':'conversation','screen_analysis':'analysis','procedure':'procedure','procedure_step':'procedure','text':'text'}.get(r.data['type'])
+        entity=self.repo.get(owner,kind,r.data['entity_id']) if kind else None
+        return {**r.public(),'resource':entity.public() if entity else None}
+
+    def summary(self,owner,id):
+        detail=self.history_detail(owner,id)
+        if detail['type']=='conversation' and detail['resource']:
+            detail['resource']=self.conversation(owner,detail['entity_id'])
+        response=self.invoke(self.text,AIRequest(prompts.BASE+' Resume la actividad sin inventar información.',[Message('user',json.dumps(detail,ensure_ascii=False)[-32000:])]))
+        return {'summary':response.text,'simulated':response.provider=='fake'}
+
+    def remove(self,owner,kind,id):
+        r=self.get(owner,kind,id)
+        related=[]
+        if kind=='conversation': related=self.repo.list(owner,'message:'+id)
+        # Activity records are removed with their underlying resource; deleting activity alone never cascades.
+        if kind!='activity': related += [a for a in self.repo.list(owner,'activity') if a.data.get('entity_id')==id]
+        self.repo.commit([],[],[r,*related])
