@@ -1,0 +1,147 @@
+/*
+ * Tokens de diseño de IncluIA.
+ * Valores RGB separados por espacios para poder usar opacidad en Tailwind:
+ *   bg-primary/20  ->  rgb(var(--primary) / 0.2)
+ */
+:root {
+  /* Paleta base */
+  --primary: 124 58 237;          /* #7C3AED  violeta principal */
+  --primary-strong: 109 40 217;   /* #6D28D9  violeta intenso */
+  --primary-fg: 255 255 255;
+  --secondary: 147 51 234;        /* #9333EA  violeta secundario */
+  --soft: 167 139 250;            /* #A78BFA  violeta suave */
+  --accent: 109 40 217;           /* texto/iconos violeta sobre superficies */
+  --lavender: 237 233 254;        /* #EDE9FE */
+  --lavender-light: 245 243 255;  /* #F5F3FF */
+  --bg: 250 249 255;              /* #FAF9FF */
+  --surface: 255 255 255;
+  --surface-muted: 248 246 255;
+  --ink: 30 27 75;                /* #1E1B4B */
+  --muted: 84 96 117;             /* derivado de #64748B con contraste AA sobre lavanda */
+  --line: 233 228 252;
+  --line-strong: 214 204 250;
+  --success: 5 150 105;           /* #059669 */
+  --success-bg: 220 252 231;
+  --warning: 180 83 9;            /* #D97706 oscurecido para texto AA */
+  --warning-bg: 254 243 199;
+  --danger: 220 38 38;            /* #DC2626 */
+  --danger-bg: 254 226 226;
+  --focus: 124 58 237;
+
+  /* Tipografía */
+  --font-family: 'Inter Variable', 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --font-scale: 1;
+
+  /* Superficies con degradado */
+  --grad-hero: linear-gradient(105deg, #F7F5FF 0%, #F1ECFF 45%, #E6DDFE 100%);
+  --grad-sidebar: linear-gradient(180deg, #F8F6FF 0%, #F3EFFF 60%, #EEE8FF 100%);
+  --grad-tile: linear-gradient(145deg, #F3EEFF 0%, #E9E1FE 100%);
+  --wave-1: rgba(167, 139, 250, 0.28);
+  --wave-2: rgba(147, 51, 234, 0.20);
+
+  /* Sombras */
+  --shadow-card: 0 1px 2px rgba(30, 27, 75, 0.04), 0 8px 24px -12px rgba(76, 29, 149, 0.18);
+  --shadow-soft: 0 1px 2px rgba(30, 27, 75, 0.04), 0 4px 14px -6px rgba(76, 29, 149, 0.14);
+  --shadow-button: 0 8px 18px -8px rgba(109, 40, 217, 0.65);
+
+  color-scheme: light;
+}
+
+/* ---------- Modo oscuro ---------- */
+html.dark {
+  --primary: 139 92 246;
+  --primary-strong: 124 58 237;
+  --accent: 196 181 253;          /* #C4B5FD */
+  --lavender: 55 45 105;
+  --lavender-light: 40 33 80;
+  --bg: 15 12 33;
+  --surface: 26 22 52;
+  --surface-muted: 33 28 64;
+  --ink: 241 238 255;
+  --muted: 190 184 220;
+  --line: 58 50 105;
+  --line-strong: 84 72 145;
+  --success: 52 211 153;
+  --success-bg: 6 60 45;
+  --warning: 251 191 36;
+  --warning-bg: 70 45 5;
+  --danger: 248 113 113;
+  --danger-bg: 80 20 25;
+  --focus: 196 181 253;
+
+  --grad-hero: linear-gradient(105deg, #1E1940 0%, #251D52 50%, #33256E 100%);
+  --grad-sidebar: linear-gradient(180deg, #17132F 0%, #1B1638 100%);
+  --grad-tile: linear-gradient(145deg, #2E2560 0%, #3A2C78 100%);
+  --wave-1: rgba(139, 92, 246, 0.22);
+  --wave-2: rgba(167, 139, 250, 0.14);
+
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.3), 0 10px 26px -14px rgba(0, 0, 0, 0.7);
+  --shadow-soft: 0 1px 2px rgba(0, 0, 0, 0.25), 0 4px 14px -6px rgba(0, 0, 0, 0.5);
+  --shadow-button: 0 8px 18px -8px rgba(0, 0, 0, 0.7);
+  color-scheme: dark;
+}
+
+/* ---------- Alto contraste (claro) ---------- */
+html.hc {
+  --primary: 76 29 149;           /* #4C1D95 */
+  --primary-strong: 59 7 100;
+  --secondary: 76 29 149;
+  --soft: 76 29 149;
+  --accent: 59 7 100;
+  --lavender: 243 240 255;
+  --lavender-light: 255 255 255;
+  --bg: 255 255 255;
+  --surface: 255 255 255;
+  --surface-muted: 255 255 255;
+  --ink: 0 0 0;
+  --muted: 20 20 30;
+  --line: 30 27 75;
+  --line-strong: 0 0 0;
+  --success: 4 96 66;
+  --warning: 120 53 15;
+  --danger: 153 27 27;
+  --focus: 0 0 0;
+  --grad-hero: linear-gradient(105deg, #FFFFFF 0%, #F3F0FF 100%);
+  --grad-sidebar: linear-gradient(180deg, #FFFFFF 0%, #FFFFFF 100%);
+  --grad-tile: linear-gradient(145deg, #F3F0FF 0%, #EDE9FE 100%);
+  --wave-1: rgba(76, 29, 149, 0.08);
+  --wave-2: rgba(76, 29, 149, 0.06);
+  --shadow-card: 0 0 0 1px #1E1B4B;
+  --shadow-soft: 0 0 0 1px #1E1B4B;
+}
+
+/* ---------- Alto contraste + oscuro ---------- */
+html.hc.dark {
+  --primary: 233 213 255;
+  --primary-strong: 216 180 254;
+  --primary-fg: 0 0 0;
+  --secondary: 233 213 255;
+  --soft: 233 213 255;
+  --accent: 233 213 255;
+  --lavender: 30 20 60;
+  --lavender-light: 0 0 0;
+  --bg: 0 0 0;
+  --surface: 0 0 0;
+  --surface-muted: 10 10 10;
+  --ink: 255 255 255;
+  --muted: 235 235 245;
+  --line: 233 213 255;
+  --line-strong: 255 255 255;
+  --success: 110 231 183;
+  --success-bg: 0 0 0;
+  --warning: 253 224 71;
+  --warning-bg: 0 0 0;
+  --danger: 252 165 165;
+  --danger-bg: 0 0 0;
+  --focus: 253 224 71;
+  --grad-hero: linear-gradient(105deg, #000 0%, #0D0820 100%);
+  --grad-sidebar: linear-gradient(180deg, #000 0%, #000 100%);
+  --grad-tile: linear-gradient(145deg, #1A1033 0%, #1A1033 100%);
+  --shadow-card: 0 0 0 1px #E9D5FF;
+  --shadow-soft: 0 0 0 1px #E9D5FF;
+}
+
+/* ---------- Tipografía Atkinson ---------- */
+html.font-atkinson {
+  --font-family: 'Atkinson Hyperlegible', 'Inter Variable', system-ui, sans-serif;
+}
