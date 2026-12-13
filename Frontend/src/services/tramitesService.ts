@@ -43,6 +43,19 @@ function mapProcedure(raw: Record<string, unknown>): Tramite {
   };
 }
 
+export interface TramiteTemplate {
+  id: string;
+  name: string;
+  institution: string;
+  description: string;
+  verified: boolean;
+}
+
+export async function fetchTramiteCatalog(): Promise<TramiteTemplate[]> {
+  const data = await apiRequest<{ items: TramiteTemplate[] }>('/api/tramites/catalogo');
+  return data.items;
+}
+
 export async function createTramite(body: Record<string, unknown>): Promise<Tramite> {
   const raw = await apiRequest<Record<string, unknown>>('/api/tramites', { method: 'POST', body });
   return mapProcedure(raw);

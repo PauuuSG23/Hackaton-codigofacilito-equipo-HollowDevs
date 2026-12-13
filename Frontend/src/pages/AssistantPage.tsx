@@ -56,7 +56,7 @@ export function AssistantPage() {
   const { send, isBusy } = useChat();
   const [historyOpen, setHistoryOpen] = useState(false);
   const [toDelete, setToDelete] = useState<string | null>(null);
-  const listRef = useRef<HTMLOListElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
 
   const requestedId = params.get('c');
   const active = useMemo(
@@ -88,11 +88,14 @@ export function AssistantPage() {
 
   const busy = active ? isBusy(active.id) : false;
 
-  // Desplazar al último mensaje
+  // Desplazar únicamente el área de mensajes, sin mover la página.
   useEffect(() => {
-    const el = listRef.current?.parentElement;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
-  }, [active?.messages.length, busy]);
+    const frame = window.requestAnimationFrame(() => {
+      const el = messagesRef.current;
+      if (el) el.scrollTop = el.scrollHeight;
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [active?.id, active?.messages, busy]);
 
   const newConversation = () => {
     const id = createConversation({ greeting: GREETING });
@@ -134,10 +137,10 @@ export function AssistantPage() {
         </div>
       </HeroBanner>
 
-      <div className="grid gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,1fr)_380px]">
         {/* Conversación */}
-        <section aria-label="Conversación con el asistente" className="flex min-h-[460px] flex-col rounded-4xl border border-line bg-surface shadow-card">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
+        <section aria-label="Conversación con el asistente" className="relative flex h-[75dvh] min-h-[460px] min-w-0 flex-col overflow-hidden rounded-4xl border border-line bg-surface shadow-card">
+          <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-line px-5 py-3">
             <div className="min-w-0">
               <h2 className="truncate text-lg font-bold">{active?.title ?? 'Nueva conversación'}</h2>
               {active && <p className="text-sm text-muted">Iniciada: {formatRelative(active.createdAt)}</p>}
@@ -152,16 +155,20 @@ export function AssistantPage() {
             </div>
           </div>
 
-          <div className="scroll-thin max-h-[58vh] min-h-[320px] flex-1 overflow-y-auto px-4 py-5 sm:px-6" tabIndex={0} aria-label="Mensajes">
+          <div ref={messagesRef} className="scroll-thin relative min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden overscroll-y-contain px-4 py-5 sm:px-6" tabIndex={0} aria-label="Mensajes">
             {isDemo && (
               <DemoNotice className="mb-4">
                 El servidor de IA no está conectado. Las respuestas son ejemplos predefinidos, no generados por Amazon Nova.
               </DemoNotice>
             )}
-            <ol ref={listRef} className="space-y-5" aria-live="polite" aria-relevant="additions">
+            <ol className="relative space-y-5" aria-live="polite" aria-relevant="additions">
               {active?.messages.map((m) => <MessageBubble key={m.id} message={m} />)}
               {busy && <TypingIndicator />}
             </ol>
+          </div>
+          {/* Campo de mensaje */}
+          <div className="relative min-w-0 shrink-0 rounded-b-4xl border-t border-line bg-surface p-3">
+            <ChatComposer onSend={onSend} busy={busy} labeledAttach />
           </div>
         </section>
 
@@ -245,11 +252,6 @@ export function AssistantPage() {
             </ul>
           </div>
         </aside>
-      </div>
-
-      {/* Campo de mensaje */}
-      <div className="sticky bottom-3 z-20 rounded-[26px] xl:static border border-line bg-surface/95 p-2 shadow-card backdrop-blur">
-        <ChatComposer onSend={onSend} busy={busy} labeledAttach />
       </div>
 
       {/* Historial de conversaciones */}

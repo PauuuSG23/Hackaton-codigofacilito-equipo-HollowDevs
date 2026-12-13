@@ -52,9 +52,25 @@ export function useChat() {
             language: 'es-CO',
             conversationId: remoteId,
           });
+          const sections = [
+            `Análisis de **${image.name}**:`,
+            analysis.data.summary,
+          ];
+          if (analysis.data.elements.length) {
+            sections.push('### Elementos identificados\n' + analysis.data.elements
+              .map((element) => `- **${element.label}**${element.description ? `: ${element.description}` : ''}`)
+              .join('\n'));
+          }
+          if (analysis.data.nextAction) {
+            sections.push('### Qué puedes hacer\n' + analysis.data.nextAction);
+          }
+          if (analysis.data.warnings?.length) {
+            sections.push('### Advertencias\n' + analysis.data.warnings
+              .map((warning) => `- ${warning}`).join('\n'));
+          }
           addMessage(conversationId, {
             role: 'assistant',
-            content: `Análisis de **${image.name}**:\n${analysis.data.summary}\n\n${analysis.data.nextAction}${analysis.data.warnings?.length ? `\n\nAdvertencias: ${analysis.data.warnings.join('; ')}` : ''}`,
+            content: sections.join('\n\n'),
             demo: analysis.demo,
           });
           return;

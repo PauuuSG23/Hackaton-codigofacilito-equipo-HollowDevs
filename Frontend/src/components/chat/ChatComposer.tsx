@@ -68,7 +68,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
     setText('');
     setImage(null);
     await onSend(t || 'Te comparto esta captura de pantalla.', img);
-    taRef.current?.focus();
+    taRef.current?.focus({ preventScroll: true });
   };
 
   const onKeyDown = (e: KeyboardEvent<HTMLTextAreaElement>) => {
@@ -81,7 +81,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
   const canSend = (text.trim().length > 0 || !!image) && !busy;
 
   return (
-    <form onSubmit={submit} className={cn('w-full', className)} aria-label="Enviar mensaje al asistente">
+    <form onSubmit={submit} className={cn('relative w-full min-w-0', className)} aria-label="Enviar mensaje al asistente">
       {image && (
         <div className="mb-2 flex w-fit max-w-full items-center gap-3 rounded-2xl border border-line bg-surface p-2 pr-1 shadow-soft">
           <img src={image.thumb} alt="" className="h-12 w-16 rounded-lg object-cover" />

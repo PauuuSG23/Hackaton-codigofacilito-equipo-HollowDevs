@@ -87,3 +87,57 @@ describe('parseOrderedItems', () => {
     expect(screen.getByText('Ser mayor de edad')).toBeInTheDocument();
   });
 });
+
+
+describe('numeración y sublistas', () => {
+  it('mantiene cinco pasos en una sola lista con viñetas dentro del tercero', () => {
+    render(createElement(MemoryRouter, null,
+      createElement(RichText, { text: '### Enviar correo\n\n1. **Abre Gmail:** Inicia sesión.\n\n2. **Busca Redactar:** Haz clic.\n\n3. **Completa los campos:**\n   - Para\n   - Asunto\n   - Mensaje\n\n4. **Adjunta archivos:** Usa el clip.\n\n5. **Envía el correo:** Haz clic en Enviar.' }),
+    ));
+    const main = screen.getAllByRole('list').find((list) => list.tagName === 'OL')!;
+    expect(Array.from(main.children).map((item) => item.getAttribute('value'))).toEqual(['1', '2', '3', '4', '5']);
+    expect(main.children[2].querySelectorAll('ul > li')).toHaveLength(3);
+    expect(screen.getByRole('heading', { name: 'Enviar correo' })).toBeInTheDocument();
+    expect(screen.getByText('Paso 5:')).toBeInTheDocument();
+  });
+  it('conserva la numeración explícita al continuar una lista tras un párrafo', () => {
+    render(createElement(MemoryRouter, null,
+      createElement(RichText, { text: '1. Abre Gmail\n2. Busca Redactar\nNota importante.\n3. Completa los datos\n4. Envía el correo' }),
+    ));
+    const lists = screen.getAllByRole('list').filter((list) => list.tagName === 'OL');
+    expect(lists).toHaveLength(2);
+    expect(lists[1].children[0]).toHaveAttribute('value', '3');
+    expect(lists[1].children[1]).toHaveAttribute('value', '4');
+  });
+
+});
+
+
+describe('enlaces accesibles', () => {
+  const show = (text: string) => render(createElement(MemoryRouter, null, createElement(RichText, { text })));
+  it('convierte una URL plana en enlace y conserva el punto final', () => {
+    show('Entra en https://web.whatsapp.com/.');
+    const link = screen.getByRole('link', { name: /https:\/\/web\.whatsapp\.com/ });
+    expect(link).toHaveAttribute('href', 'https://web.whatsapp.com/');
+    expect(link).toHaveAttribute('target', '_blank');
+    expect(link).toHaveAttribute('rel', 'noopener noreferrer');
+    expect(link.parentElement?.textContent?.endsWith('.')).toBe(true);
+  });
+  it('reconoce enlaces dentro de negritas', () => {
+    show('**https://mail.google.com/**');
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://mail.google.com/');
+  });
+  it('conserva enlaces Markdown e internos', () => {
+    show('[Gmail](https://mail.google.com/) y [Trámites](/tramites)');
+    expect(screen.getByRole('link', { name: /Gmail/ })).toHaveAttribute('href', 'https://mail.google.com/');
+    expect(screen.getByRole('link', { name: 'Trámites' })).toHaveAttribute('href', '/tramites');
+  });
+  it('no crea enlaces con protocolos peligrosos o destinos ambiguos', () => {
+    show('[Peligro](javascript:alert(1)) [Externo](//example.com) https://usuario:clave@example.com/');
+    expect(screen.queryAllByRole('link')).toHaveLength(0);
+  });
+  it('mantiene los parámetros de consulta y la puntuación externa', () => {
+    show('Consulta (https://example.com/ayuda?a=1&b=2).');
+    expect(screen.getByRole('link')).toHaveAttribute('href', 'https://example.com/ayuda?a=1&b=2');
+  });
+});

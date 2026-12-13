@@ -1,9 +1,12 @@
 import { ArrowRight, CalendarDays, CircleCheck, ClipboardList, Eye, Hourglass, Layers, RotateCcw, Sparkles, type LucideIcon } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { TRAMITE_ICONS } from '../components/tramites/tramiteIcons';
-import { ButtonLink, DemoNotice, EmptyState, HeroBanner, ProgressBar, Select, StatusBadge } from '../components/ui';
+import { Button, ButtonLink, DemoNotice, EmptyState, HeroBanner, ProgressBar, Select, StatusBadge } from '../components/ui';
 import { useAppData } from '../contexts/AppDataContext';
+import { useBackend } from '../contexts/BackendContext';
+import { useToast } from '../contexts/ToastContext';
+import { fetchTramiteCatalog, type TramiteTemplate } from '../services';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { progressOf } from '../hooks/useHistory';
 import type { Tramite, TramiteStatus } from '../types';
@@ -103,10 +106,46 @@ export function TramiteRow({ t }: { t: Tramite }) {
 
 export function TramitesPage() {
   useDocumentTitle('Mis trámites');
-  const { tramites, usingDemoData } = useAppData();
+  const { tramites, usingDemoData, startTramite } = useAppData();
+  const { status } = useBackend();
+  const { notify } = useToast();
+  const [catalog, setCatalog] = useState<TramiteTemplate[]>([]);
+  const [selected, setSelected] = useState('');
+  const [creating, setCreating] = useState(false);
+  const [catalogError, setCatalogError] = useState(false);
+  const [reload, setReload] = useState(0);
+  const creatingRef = useRef(false);
+  useEffect(() => {
+    if (status !== 'online') return;
+    let active = true;
+    setCatalogError(false);
+    void fetchTramiteCatalog().then((items) => {
+      if (active) {
+        setCatalog(items);
+        setSelected((previous) => items.some((item) => item.id === previous) ? previous : (items[0]?.id ?? ''));
+      }
+    }).catch(() => { if (active) setCatalogError(true); });
+    return () => { active = false; };
+  }, [status, reload]);
   const [params, setParams] = useSearchParams();
   const filter = (params.get('estado') as Filter) || 'todos';
   const [sort, setSort] = useState<Sort>('recientes');
+
+  const create = async () => {
+    if (!selected || creatingRef.current || status !== 'online') return;
+    creatingRef.current = true;
+    setCreating(true);
+    try {
+      await startTramite(selected);
+      setParams({});
+      notify('success', 'Trámite creado', 'Pulsa Continuar para empezar la guía.');
+    } catch {
+      notify('error', 'No pudimos crear el trámite', 'Inténtalo nuevamente.');
+    } finally {
+      creatingRef.current = false;
+      setCreating(false);
+    }
+  };
 
   const counts = useMemo(
     () => ({
@@ -160,6 +199,21 @@ export function TramitesPage() {
         </div>
       </div>
 
+      <section className="space-y-3 rounded-3xl border border-line bg-surface p-5 shadow-card" aria-labelledby="new-tramite">
+        <h2 id="new-tramite" className="text-xl font-extrabold">Nuevo trámite</h2>
+        <p className="text-muted">Elige una guía de orientación. IncluIA no realiza el trámite por ti; confirma los requisitos en el portal oficial.</p>
+        {status === 'online' ? (
+          catalogError ? <Button variant="secondary" onClick={() => setReload((v) => v + 1)}>Volver a cargar catálogo</Button> : (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <Select label="Tipo de trámite" value={selected} onChange={(e) => setSelected(e.target.value)}
+                options={catalog.length ? catalog.map((item) => ({ value: item.id, label: item.name })) : [{ value: '', label: 'Cargando catálogo…' }]}
+                disabled={!catalog.length || creating} wrapperClassName="flex-1" />
+              <Button icon={ClipboardList} loading={creating} disabled={!selected} onClick={create}>Crear trámite</Button>
+            </div>
+          )
+        ) : <p role="status">Conecta el servidor para crear trámites reales.</p>}
+      </section>
+
       <div className="flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
         <div role="radiogroup" aria-label="Filtrar por estado" className="flex flex-wrap gap-2 rounded-3xl border border-line bg-surface p-1.5 shadow-soft">
           {FILTERS.map((f) => {
@@ -202,7 +256,7 @@ export function TramitesPage() {
 
       {list.length === 0 ? (
         <EmptyState icon={ClipboardList} title="No hay trámites con este estado">
-          Prueba con otro filtro o pide ayuda al asistente para empezar uno nuevo.
+          Selecciona un tipo de trámite arriba y pulsa Crear trámite, o prueba otro filtro.
         </EmptyState>
       ) : (
         <div className="space-y-4">
