@@ -1,11 +1,12 @@
 import { Loader2, Mic, MicOff, Paperclip, SendHorizontal, X } from 'lucide-react';
-import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useToast } from '../../contexts/ToastContext';
 import { useSpeech } from '../../hooks/useSpeech';
 import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
 import { cn } from '../../utils/cn';
 import { formatBytes } from '../../utils/format';
 import { prepareImage, validateImage, type PreparedImage } from '../../utils/image';
+import './ChatComposer.css';
 
 interface ChatComposerProps {
   onSend: (text: string, image?: PreparedImage) => void | Promise<void>;
@@ -38,13 +39,29 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
     }
   }, [rec.error, notify, rec]);
 
-  // Altura automática del área de texto
-  useEffect(() => {
+  const inputPlaceholder = rec.listening ? 'Te escucho… habla con calma' : rec.phase === 'processing' ? 'Convirtiendo tu voz en texto…' : placeholder;
+
+  // Recalcular al escribir y cuando cambia el ancho disponible (móvil, zoom, menú).
+  useLayoutEffect(() => {
     const ta = taRef.current;
     if (!ta) return;
-    ta.style.height = 'auto';
-    ta.style.height = `${Math.min(ta.scrollHeight, 180)}px`;
-  }, [text]);
+    const resize = () => {
+      ta.style.overflowY = 'hidden';
+      ta.style.height = 'auto';
+      const needed = ta.scrollHeight;
+      ta.style.height = `${Math.min(needed, 180)}px`;
+      ta.style.overflowY = needed > ta.clientHeight ? 'auto' : 'hidden';
+    };
+    resize();
+    let width = ta.getBoundingClientRect().width;
+    const observer = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => {
+      const nextWidth = ta.getBoundingClientRect().width;
+      if (nextWidth !== width) { width = nextWidth; resize(); }
+    }) : undefined;
+    observer?.observe(ta);
+    window.addEventListener('resize', resize);
+    return () => { observer?.disconnect(); window.removeEventListener('resize', resize); };
+  }, [text, inputPlaceholder]);
 
   const pick = async (file?: File) => {
     if (!file) return;
@@ -82,7 +99,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
   const canSend = (text.trim().length > 0 || !!image) && !busy && !rec.busy;
 
   return (
-    <form onSubmit={submit} className={cn('relative w-full min-w-0', className)} aria-label="Enviar mensaje al asistente">
+    <form onSubmit={submit} className={cn('incluia-composer relative w-full min-w-0', className)} aria-label="Enviar mensaje al asistente">
       {image && (
         <div className="mb-2 flex w-fit max-w-full items-center gap-3 rounded-2xl border border-line bg-surface p-2 pr-1 shadow-soft">
           <img src={image.thumb} alt="" className="h-12 w-16 rounded-lg object-cover" />
@@ -98,23 +115,8 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
         </div>
       )}
 
-      <div className="flex items-end gap-2 rounded-[22px] border border-line-strong bg-surface p-2 shadow-soft transition-shadow focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15">
+      <div className="incluia-composer-grid gap-2 rounded-[22px] border border-line-strong bg-surface p-2 shadow-soft transition-shadow focus-within:border-primary focus-within:ring-4 focus-within:ring-primary/15">
         <input ref={fileRef} type="file" accept="image/png,image/jpeg" className="sr-only" tabIndex={-1} aria-hidden onChange={(e) => void pick(e.target.files?.[0])} />
-        <button
-          type="button"
-          onClick={() => fileRef.current?.click()}
-          disabled={loadingImg}
-          className={cn(
-            'inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-2xl text-accent transition-colors hover:bg-lavender-light active:bg-lavender',
-            labeledAttach ? 'w-11 border border-line bg-lavender-light font-semibold sm:w-auto sm:px-5' : 'w-11 sm:w-12',
-          )}
-          aria-label="Adjuntar imagen (PNG o JPEG)"
-        >
-          {loadingImg ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Paperclip className="h-5 w-5" aria-hidden />}
-          {labeledAttach && <span className="hidden sm:inline">Adjuntar imagen</span>}
-        </button>
-        {labeledAttach && <span className="mb-3 hidden h-6 w-px bg-line-strong sm:block" aria-hidden />}
-
         <label htmlFor={inputId} className="sr-only">
           Escribe tu mensaje
         </label>
@@ -125,14 +127,28 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
           value={rec.listening && rec.interim ? `${text}${text ? ' ' : ''}${rec.interim}` : text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={rec.listening ? 'Te escucho… habla con calma' : rec.phase === 'processing' ? 'Convirtiendo tu voz en texto…' : placeholder}
+          placeholder={inputPlaceholder}
           autoFocus={autoFocus}
-          className="min-h-[48px] min-w-0 flex-1 resize-none bg-transparent px-2 py-3 text-lg text-ink outline-none placeholder:text-muted focus-visible:outline-none"
+          className="incluia-composer-message min-w-0 w-full resize-none bg-transparent px-2 py-3 text-lg text-ink rounded-xl placeholder:text-muted"
           aria-describedby={`${inputId}-hint`}
         />
         <span id={`${inputId}-hint`} className="sr-only">
           Pulsa Enter para enviar. Mayúsculas más Enter para una nueva línea.
         </span>
+
+        <button
+          type="button"
+          onClick={() => fileRef.current?.click()}
+          disabled={loadingImg}
+          className={cn(
+            'incluia-composer-attach inline-flex h-12 shrink-0 items-center justify-center gap-2 rounded-2xl text-accent transition-colors hover:bg-lavender-light active:bg-lavender',
+            labeledAttach ? 'border border-line bg-lavender-light font-semibold' : '',
+          )}
+          aria-label="Adjuntar imagen (PNG o JPEG)"
+        >
+          {loadingImg ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : <Paperclip className="h-5 w-5" aria-hidden />}
+          {labeledAttach && <span className="incluia-composer-attach-label">Adjuntar imagen</span>}
+        </button>
 
         <button
           type="button"
@@ -142,8 +158,8 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
           title={rec.supported ? (rec.listening ? 'Detener dictado' : 'Dictar por voz') : 'Tu navegador no permite el dictado por voz'}
           aria-label={rec.supported ? (rec.listening ? 'Detener dictado por voz' : 'Dictar mensaje por voz') : 'Dictado por voz no disponible en este navegador'}
           className={cn(
-            'grid h-12 w-11 shrink-0 place-items-center rounded-2xl border transition-colors sm:w-14',
-            rec.listening ? 'recording border-danger bg-danger text-white' : 'border-line bg-lavender-light text-accent hover:bg-lavender',
+            'incluia-composer-mic grid h-12 shrink-0 place-items-center rounded-2xl border transition-colors',
+            rec.listening ? 'recording border-danger bg-danger text-white dark:text-[#1E1B4B]' : 'border-line bg-lavender-light text-accent hover:bg-lavender',
           )}
         >
           {rec.phase === 'processing' || rec.phase === 'requesting' ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : rec.supported ? <Mic className="h-5 w-5" aria-hidden /> : <MicOff className="h-5 w-5" aria-hidden />}
@@ -151,7 +167,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
         <button
           type="submit"
           disabled={!canSend}
-          className="grid h-12 w-12 shrink-0 sm:w-[4.5rem] place-items-center rounded-2xl bg-grad-primary text-primary-fg shadow-button transition-all hover:brightness-110 active:scale-95 disabled:opacity-50 disabled:shadow-none"
+          className="incluia-composer-send grid h-12 shrink-0 place-items-center rounded-2xl bg-grad-primary text-primary-fg shadow-button transition-all hover:brightness-110 active:scale-95 disabled:opacity-50 disabled:shadow-none"
           aria-label={busy ? 'Enviando…' : 'Enviar mensaje'}
         >
           {busy ? <Loader2 className="h-6 w-6 animate-spin" aria-hidden /> : <SendHorizontal className="h-6 w-6 -rotate-[30deg]" aria-hidden />}

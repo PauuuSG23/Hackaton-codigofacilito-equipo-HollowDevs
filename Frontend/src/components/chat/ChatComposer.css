@@ -1,0 +1,28 @@
+/* The composer is shared by the home page and the assistant. Its own width
+   determines the layout, including when the user enlarges the text. */
+.incluia-composer { container-type: inline-size; }
+.incluia-composer-grid {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  grid-template-areas: "message message message message" "attach . mic send";
+  align-items: end;
+}
+.incluia-composer-message {
+  grid-area: message;
+  box-sizing: border-box;
+  min-height: 5rem;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.incluia-composer-attach { grid-area: attach; min-width: 44px; width: 3rem; }
+.incluia-composer-attach-label { display: none; }
+.incluia-composer-mic { grid-area: mic; min-width: 44px; width: 3rem; }
+.incluia-composer-send { grid-area: send; min-width: 44px; width: 3rem; }
+@container (min-width: 38rem) {
+  .incluia-composer-grid { grid-template-areas: "attach message mic send"; }
+  .incluia-composer-message { min-height: 3.25rem; }
+  .incluia-composer-mic { width: 3.5rem; }
+  .incluia-composer-send { width: 4.5rem; }
+  .incluia-composer-attach:has(.incluia-composer-attach-label) { width: auto; padding-inline: 1rem; }
+  .incluia-composer-attach-label { display: inline; }
+}
