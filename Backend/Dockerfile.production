@@ -1,0 +1,30 @@
+FROM python:3.13-slim
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    HF_HOME=/home/appuser/.cache/huggingface
+
+RUN apt-get update && \
+    apt-get install -y --no-install-recommends libgomp1 ca-certificates && \
+    rm -rf /var/lib/apt/lists/*
+
+COPY requirements.txt requirements-lock.txt requirements-voice.txt ./
+
+RUN pip install --no-cache-dir \
+    -r requirements.txt \
+    -r requirements-lock.txt \
+    -r requirements-voice.txt
+
+RUN useradd -m appuser
+
+COPY --chown=appuser:appuser . .
+
+USER appuser
+
+RUN python -c "from faster_whisper.utils import download_model; download_model('base')"
+
+EXPOSE 8000
+
+CMD ["uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", "8000", "--workers", "1"]
