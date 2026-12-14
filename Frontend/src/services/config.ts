@@ -3,7 +3,7 @@
  * La IA (Amazon Bedrock + Nova 2 Lite) se invoca SOLO desde el backend FastAPI.
  * Este frontend nunca contiene credenciales de AWS.
  */
-const raw = (import.meta.env.VITE_API_URL ?? '').trim();
+const raw = (import.meta.env.VITE_API_BASE_URL ?? import.meta.env.VITE_API_URL ?? '').trim();
 
 export const API_URL = raw.replace(/\/+$/, '');
 export const API_TIMEOUT = Number(import.meta.env.VITE_API_TIMEOUT ?? 30000) || 30000;

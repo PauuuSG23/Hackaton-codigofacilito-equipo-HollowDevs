@@ -20,8 +20,8 @@ export class FeatureUnavailableError extends Error {
 /** POST /api/simplificar */
 export async function simplifyText(text: string, language = 'es'): Promise<ServiceResult<string>> {
   if (!isBackendOnline()) return { data: await demoSimplify(text), demo: true };
-  const res = await apiRequest<{ text: string }>('/api/simplificar', { method: 'POST', body: { text, language } });
-  return { data: res.text, demo: false };
+  const res = await apiRequest<{ text?: string; result?: string }>('/api/simplificar', { method: 'POST', body: { text, language } });
+  return { data: res.result ?? res.text ?? '', demo: false };
 }
 
 /** POST /api/traducir — requiere el servicio de IA; en demostración no se simula. */
@@ -31,6 +31,6 @@ export async function translateText(text: string, target: string): Promise<Servi
       'La traducción necesita el servidor de IA (Amazon Bedrock). En el modo de demostración no se traduce el texto.',
     );
   }
-  const res = await apiRequest<{ text: string }>('/api/traducir', { method: 'POST', body: { text, target } });
-  return { data: res.text, demo: false };
+  const res = await apiRequest<{ text: string; result: string }>('/api/traducir', { method: 'POST', body: { text, language: target } });
+  return { data: res.text ?? res.result, demo: false };
 }

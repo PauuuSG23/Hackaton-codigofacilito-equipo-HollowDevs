@@ -1,0 +1,34 @@
+# Python
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Variables de entorno
+.env
+.env.*
+!.env.example
+
+# Databases
+*.db
+*.sqlite
+*.sqlite3
+*.db-wal
+*.db-shm
+
+# Testing
+.coverage
+htmlcov/
+test-results.xml
+
+# Frontend
+node_modules/
+dist/
+
+# IDE
+.vscode/
+
+# AWS
+.aws/

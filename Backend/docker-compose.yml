@@ -1,0 +1,29 @@
+services:
+  backend:
+    build: .
+    env_file: .env
+    environment:
+      OLLAMA_BASE_URL: ${DOCKER_OLLAMA_URL:-http://host.docker.internal:11434}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    ports:
+      - "8000:8000"
+    volumes:
+      - data:/app/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health')"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+  ollama:
+    image: ollama/ollama
+    profiles: ["ollama"]
+    volumes:
+      - models:/root/.ollama
+  dynamodb:
+    image: amazon/dynamodb-local
+    profiles: ["dynamodb"]
+    ports: ["8001:8000"]
+volumes:
+  data:
+  models:

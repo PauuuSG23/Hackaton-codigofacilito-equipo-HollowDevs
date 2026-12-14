@@ -20,11 +20,11 @@
   --muted: 84 96 117;             /* derivado de #64748B con contraste AA sobre lavanda */
   --line: 233 228 252;
   --line-strong: 214 204 250;
-  --success: 5 150 105;           /* #059669 */
+  --success: 4 120 87;            /* #047857 */
   --success-bg: 220 252 231;
   --warning: 180 83 9;            /* #D97706 oscurecido para texto AA */
   --warning-bg: 254 243 199;
-  --danger: 220 38 38;            /* #DC2626 */
+  --danger: 185 28 28;            /* #B91C1C */
   --danger-bg: 254 226 226;
   --focus: 124 58 237;
 
@@ -49,8 +49,8 @@
 
 /* ---------- Modo oscuro ---------- */
 html.dark {
-  --primary: 139 92 246;
-  --primary-strong: 124 58 237;
+  --primary: 124 58 237;
+  --primary-strong: 109 40 217;
   --accent: 196 181 253;          /* #C4B5FD */
   --lavender: 55 45 105;
   --lavender-light: 40 33 80;

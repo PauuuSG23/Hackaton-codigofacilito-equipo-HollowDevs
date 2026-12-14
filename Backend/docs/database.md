@@ -1,0 +1,7 @@
+# Persistencia
+
+SQLite usa SQLAlchemy Core 2, no ORM, con clave compuesta `(owner, kind, id)`, versión optimista y payload JSON. Las transacciones agrupan cambios de estado y actividad. Alembic incluye una migración inicial; ejecutar antes del servicio. Para desarrollo se permite bootstrap con `create_all`.
+
+DynamoDB: PK `owner`, SK `kind#id`. Los mensajes tienen kind `message:<conversation_id>`; el prefijo permite consultas por conversación sin Scan global. `Query` recorre `LastEvaluatedKey`; `TransactWriteItems` garantiza escrituras condicionales. La paginación pública y filtros se aplican en la aplicación después de recuperar los registros del propietario. Para producción a escala, usar claves ordenadas por fecha/índices secundarios y cursor de DynamoDB, no cargar toda la lista. Las transacciones DynamoDB admiten hasta 100 acciones; borrados de conversaciones muy largas pueden requerir una estrategia de borrado en lotes que todavía no existe. El payload se limita en DynamoDB a 350 KB. No se ha verificado contra DynamoDB Local real.
+
+Eliminar historial solo elimina la actividad. Eliminar conversación elimina sus mensajes y actividades asociadas; los análisis vinculados pueden conservar una referencia a la conversación eliminada. Eliminar un trámite elimina sus actividades asociadas; los análisis vinculados permanecen. La política completa de retención y borrado debe diseñarse antes de producción.

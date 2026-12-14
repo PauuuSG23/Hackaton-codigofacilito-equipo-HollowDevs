@@ -1,4 +1,4 @@
-import { API_TIMEOUT, API_URL } from './config';
+import { API_CONFIGURED, API_TIMEOUT, API_URL } from './config';
 
 export class ApiError extends Error {
   status: number;
@@ -25,6 +25,45 @@ interface RequestOptions {
   body?: unknown;
   timeout?: number;
   signal?: AbortSignal;
+  form?: boolean;
+}
+
+const SESSION_KEY = 'incluia:session-token';
+const SESSION_EXPIRY_KEY = 'incluia:session-expiry';
+
+export const getSessionToken = (): string | null => {
+  try {
+    const token = localStorage.getItem(SESSION_KEY);
+    const expiry = Number(localStorage.getItem(SESSION_EXPIRY_KEY) ?? '0');
+    if (!token) return null;
+    if (expiry && Date.now() >= expiry) {
+      localStorage.removeItem(SESSION_KEY);
+      localStorage.removeItem(SESSION_EXPIRY_KEY);
+      return null;
+    }
+    return token;
+  } catch {
+    return null;
+  }
+};
+
+export async function ensureSession(): Promise<string> {
+  const existing = getSessionToken();
+  if (existing) return existing;
+
+  const res = await fetch(`${API_URL}/api/sessions`, {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  });
+  if (!res.ok) throw new ApiError('SESSION_CREATE_FAILED', res.status, 'No pudimos iniciar una sesión segura. Inténtalo de nuevo.');
+  const session = await res.json() as { access_token: string; expires_in: number };
+  try {
+    localStorage.setItem(SESSION_KEY, session.access_token);
+    localStorage.setItem(SESSION_EXPIRY_KEY, String(Date.now() + session.expires_in * 1000));
+  } catch {
+    // La sesión seguirá disponible durante la pestaña, pero no sobrevivirá la recarga.
+  }
+  return session.access_token;
 }
 
 export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Promise<T> {
@@ -33,17 +72,23 @@ export async function apiRequest<T>(path: string, opts: RequestOptions = {}): Pr
   opts.signal?.addEventListener('abort', () => controller.abort('cancelled'));
 
   try {
+    const token = API_CONFIGURED ? await ensureSession() : null;
+    const isFormData = typeof FormData !== 'undefined' && opts.body instanceof FormData;
+    const headers = new Headers({ Accept: 'application/json' });
+    if (token) headers.set('Authorization', `Bearer ${token}`);
+    if (opts.body && !isFormData) headers.set('Content-Type', 'application/json');
+
     const res = await fetch(`${API_URL}${path}`, {
       method: opts.method ?? 'GET',
-      headers: opts.body ? { 'Content-Type': 'application/json', Accept: 'application/json' } : { Accept: 'application/json' },
-      body: opts.body ? JSON.stringify(opts.body) : undefined,
+      headers,
+      body: opts.body ? (isFormData ? opts.body as FormData : JSON.stringify(opts.body)) : undefined,
       signal: controller.signal,
     });
     if (!res.ok) {
       let detail = res.statusText;
       try {
         const j = await res.json();
-        detail = j?.detail ?? detail;
+        detail = j?.error?.message ?? j?.detail ?? detail;
       } catch {
         /* sin cuerpo JSON */
       }

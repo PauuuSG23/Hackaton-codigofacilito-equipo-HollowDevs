@@ -1,7 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { buildDemoAnalyses, buildDemoConversations, buildDemoReadings } from '../data/demoSeed';
 import { buildDemoTramites } from '../data/tramites';
-import { fetchTramites, patchTramite } from '../services';
+import { completeTramiteStep, continueTramite, createTramite, deleteConversation as deleteBackendConversation, deleteHistoryItem, deleteTramite as deleteBackendTramite, fetchConversation, fetchConversations, fetchHistory, fetchTramites, finishTramite } from '../services';
 import type { AnalysisRound, AnalysisSession, ChatMessage, Conversation, ReadingSession, Tramite } from '../types';
 import { uid } from '../utils/id';
 import { storage } from '../utils/storage';
@@ -30,7 +30,8 @@ interface Ctx extends AppData {
   usingDemoData: boolean;
   // Trámites
   getTramite: (id: string) => Tramite | undefined;
-  confirmStep: (id: string) => void;
+  startTramite: (templateId: string) => Promise<Tramite>;
+  confirmStep: (id: string) => Promise<boolean>;
   undoStep: (id: string) => void;
   logTramite: (id: string, text: string) => void;
   deleteTramite: (id: string) => void;
@@ -38,6 +39,7 @@ interface Ctx extends AppData {
   createConversation: (opts?: { title?: string; tramiteId?: string; greeting?: string }) => string;
   addMessage: (conversationId: string, msg: Omit<ChatMessage, 'id' | 'createdAt'> & { createdAt?: string }) => ChatMessage;
   deleteConversation: (id: string) => void;
+  setConversationBackendId: (id: string, backendId: string) => void;
   // Análisis
   createAnalysis: (goal: string) => string;
   addAnalysisRound: (id: string, round: Omit<AnalysisRound, 'id' | 'createdAt'>) => void;
@@ -54,12 +56,51 @@ interface Ctx extends AppData {
 
 const AppDataContext = createContext<Ctx | null>(null);
 
+// Reutiliza conversaciones locales cuando el servidor confirma que no cambiaron.
+async function loadRemoteConversations(cached: Conversation[]): Promise<Conversation[]> {
+  const remote = await fetchConversations();
+  const byId = new Map(cached.filter((c) => c.backendId).map((c) => [c.backendId!, c]));
+  const restored: Conversation[] = [];
+  // Secuencial: evita una ráfaga de N peticiones de detalle a la vez.
+  for (const conversation of remote) {
+    const previous = byId.get(conversation.id);
+    if (previous && previous.title === conversation.title &&
+        Date.parse(previous.updatedAt) === Date.parse(conversation.updated_at)) {
+      restored.push(previous);
+      continue;
+    }
+    const detail = await fetchConversation(conversation.id);
+    restored.push({
+      id: previous?.id ?? conversation.id,
+      backendId: conversation.id,
+      title: detail.title,
+      createdAt: detail.created_at,
+      updatedAt: detail.updated_at,
+      tramiteId: previous?.tramiteId,
+      messages: detail.messages.map((message) => ({
+        id: message.id,
+        role: message.role,
+        content: message.content,
+        createdAt: message.created_at,
+      })),
+    });
+  }
+  return restored;
+}
+
 export function AppDataProvider({ children }: { children: ReactNode }) {
   const { notify } = useToast();
   const { status } = useBackend();
   const [data, setData] = useState<AppData>(() => storage.get<AppData | null>(KEY, null) ?? buildDemoData());
   const [usingDemoData, setUsingDemoData] = useState(true);
   const warnedQuota = useRef(false);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const syncRef = useRef<{
+    snapshot: AppData;
+    tramites: ReturnType<typeof fetchTramites>;
+    conversations: ReturnType<typeof loadRemoteConversations>;
+  } | null>(null);
 
   // Persistencia en LocalStorage
   useEffect(() => {
@@ -70,92 +111,116 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     }
   }, [data, notify]);
 
-  // Con backend conectado, los trámites vienen de GET /api/tramites
+  // Comparte la carga inicial mientras está en curso, incluso si un efecto
+  // se vuelve a ejecutar en desarrollo con StrictMode.
   useEffect(() => {
     if (status !== 'online') return;
-    fetchTramites()
-      .then((list) => {
-        if (list && Array.isArray(list)) {
-          setData((d) => ({ ...d, tramites: list }));
-          setUsingDemoData(false);
-        }
-      })
-      .catch(() => notify('warning', 'No se pudieron cargar tus trámites del servidor', 'Mostramos los datos guardados en este dispositivo.'));
+    let active = true;
+    if (!syncRef.current) {
+      const snapshot = dataRef.current;
+      const sync = {
+        snapshot,
+        tramites: fetchTramites(),
+        conversations: loadRemoteConversations(snapshot.conversations),
+      };
+      syncRef.current = sync;
+      void Promise.allSettled([sync.tramites, sync.conversations]).then(() => {
+        if (syncRef.current === sync) syncRef.current = null;
+      });
+    }
+    const sync = syncRef.current;
+    void sync.tramites.then((list) => {
+      if (!active || !Array.isArray(list)) return;
+      // No reemplazar cambios realizados por el usuario durante la carga.
+      setData((d) => d.tramites === sync.snapshot.tramites ? { ...d, tramites: list } : d);
+      setUsingDemoData(false);
+    }).catch(() => {
+      if (active) notify('warning', 'No se pudieron cargar tus trámites del servidor', 'Mostramos los datos guardados en este dispositivo.');
+    });
+    void sync.conversations.then((restored) => {
+      if (!active) return;
+      setData((d) => d.conversations === sync.snapshot.conversations ? { ...d, conversations: restored } : d);
+      setUsingDemoData(false);
+    }).catch(() => {
+      if (active) notify('warning', 'No se pudieron recuperar tus conversaciones', 'Tus datos locales siguen disponibles.');
+    });
+    return () => { active = false; };
   }, [status, notify]);
 
   const setTramite = useCallback((id: string, fn: (t: Tramite) => Tramite) => {
     setData((d) => ({ ...d, tramites: d.tramites.map((t) => (t.id === id ? fn(t) : t)) }));
   }, []);
 
-  const sync = useCallback(
-    (t: Tramite) => {
-      patchTramite(t.id, { completedSteps: t.completedSteps, status: t.status }).catch(() =>
-        notify('warning', 'Progreso guardado solo en este dispositivo', 'No pudimos sincronizar con el servidor.'),
-      );
-    },
-    [notify],
-  );
+  // Mantiene el estado local alineado con el progreso confirmado por el servidor.
+  const pendingSteps = useRef(new Set<string>());
 
-  // Referencia al estado más reciente para calcular cambios fuera del ciclo de render
-  const dataRef = useRef(data);
-  dataRef.current = data;
+  const startTramite = useCallback<Ctx['startTramite']>(async (templateId) => {
+    if (status !== 'online') throw new Error('El servidor no está disponible.');
+    const created = await createTramite({ template_id: templateId });
+    setData((d) => ({ ...d, tramites: [created, ...d.tramites.filter((t) => t.id !== created.id)] }));
+    setUsingDemoData(false);
+    return created;
+  }, [status]);
 
-  const commitTramite = useCallback(
-    (id: string, fn: (t: Tramite) => Tramite | null) => {
-      const current = dataRef.current.tramites.find((t) => t.id === id);
-      if (!current) return;
-      const updated = fn(current);
-      if (!updated) return;
-      setTramite(id, () => updated);
-      sync(updated);
-    },
-    [setTramite, sync],
-  );
+  const confirmStep = useCallback<Ctx['confirmStep']>(async (id) => {
+    const t = dataRef.current.tramites.find((item) => item.id === id);
+    if (!t || t.completedSteps >= t.steps.length || pendingSteps.current.has(id)) return false;
+    const step = t.steps[t.completedSteps];
+    const completed = t.completedSteps + 1;
+    const done = completed === t.steps.length;
+    pendingSteps.current.add(id);
+    try {
+      if (status === 'online') {
+        if (!step.id) {
+          notify('error', 'Paso no disponible', 'No se encontró el identificador del paso.');
+          return false;
+        }
+        if (t.completedSteps === 0) await continueTramite(id);
+        // Confirma el paso actual, no el siguiente. Solo finaliza cuando todos estén confirmados.
+        let remote = await completeTramiteStep(id, step.id);
+        if (done) remote = await finishTramite(id);
+        setTramite(id, (current) => ({ ...remote, log: [...current.log,
+          { at: now(), text: `Paso ${completed} confirmado por ti: ${step.title}.` },
+          ...(done ? [{ at: now(), text: 'Confirmaste que terminaste el trámite.' }] : [])] }));
+      } else if (usingDemoData) {
+        setTramite(id, (current) => ({ ...current, completedSteps: completed,
+          status: done ? 'completado' : 'en_progreso', updatedAt: now(),
+          log: [...current.log, { at: now(), text: `Paso ${completed} confirmado por ti: ${step.title}.` }] }));
+      } else {
+        notify('warning', 'Sin conexión con el servidor', 'Reconéctate para confirmar el paso.');
+        return false;
+      }
+      return true;
+    } catch {
+      notify('error', 'No pudimos confirmar el paso', 'No avances hasta que se guarde. Inténtalo nuevamente.');
+      return false;
+    } finally {
+      pendingSteps.current.delete(id);
+    }
+  }, [status, usingDemoData, notify, setTramite]);
 
-  const confirmStep = useCallback<Ctx['confirmStep']>(
-    (id) =>
-      commitTramite(id, (t) => {
-        if (t.completedSteps >= t.steps.length) return null;
-        const completed = t.completedSteps + 1;
-        const step = t.steps[t.completedSteps];
-        const done = completed === t.steps.length;
-        return {
-          ...t,
-          completedSteps: completed,
-          status: done ? 'completado' : 'en_progreso',
-          updatedAt: now(),
-          log: [
-            ...t.log,
-            { at: now(), text: `Paso ${completed} confirmado por ti: ${step.title}.` },
-            ...(done ? [{ at: now(), text: 'Confirmaste que terminaste el trámite.' }] : []),
-          ],
-        };
-      }),
-    [commitTramite],
-  );
-
-  const undoStep = useCallback<Ctx['undoStep']>(
-    (id) =>
-      commitTramite(id, (t) => {
-        if (t.completedSteps === 0) return null;
-        const completed = t.completedSteps - 1;
-        return {
-          ...t,
-          completedSteps: completed,
-          status: completed === 0 ? 'pendiente' : 'en_progreso',
-          updatedAt: now(),
-          log: [...t.log, { at: now(), text: `Marcaste el paso ${completed + 1} como no realizado.` }],
-        };
-      }),
-    [commitTramite],
-  );
+  const undoStep = useCallback<Ctx['undoStep']>((id) => {
+    if (!usingDemoData || status === 'online') {
+      notify('info', 'No se puede deshacer un paso sincronizado', 'Puedes repasar las instrucciones anteriores.');
+      return;
+    }
+    setTramite(id, (t) => {
+      if (t.completedSteps === 0) return t;
+      const completed = t.completedSteps - 1;
+      return { ...t, completedSteps: completed, status: completed === 0 ? 'pendiente' : 'en_progreso',
+        updatedAt: now(), log: [...t.log, { at: now(), text: `Marcaste el paso ${completed + 1} como no realizado.` }] };
+    });
+  }, [status, usingDemoData, notify, setTramite]);
 
   const logTramite = useCallback<Ctx['logTramite']>(
     (id, text) => setTramite(id, (t) => ({ ...t, updatedAt: now(), log: [...t.log, { at: now(), text }] })),
     [setTramite],
   );
 
-  const deleteTramite = useCallback((id: string) => setData((d) => ({ ...d, tramites: d.tramites.filter((t) => t.id !== id) })), []);
+  const deleteTramite = useCallback((id: string) => {
+    setData((d) => ({ ...d, tramites: d.tramites.filter((t) => t.id !== id) }));
+    if (status === 'online') void deleteBackendTramite(id).catch(() => notify('warning', 'No se pudo eliminar del servidor', 'El trámite se eliminó solo de este dispositivo.'));
+  }, [status, notify]);
 
   const createConversation = useCallback<Ctx['createConversation']>((opts) => {
     const id = uid('conv');
@@ -167,8 +232,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       ...d,
       conversations: [{ id, title: opts?.title ?? 'Nueva conversación', createdAt: ts, updatedAt: ts, messages, tramiteId: opts?.tramiteId }, ...d.conversations],
     }));
+    // El backend crea la conversación en el primer /api/chat y devuelve
+    // conversation_id. Así no se crean conversaciones remotas duplicadas.
     return id;
-  }, []);
+  }, [status, notify]);
 
   const addMessage = useCallback<Ctx['addMessage']>((conversationId, msg) => {
     const full: ChatMessage = { ...msg, id: uid('m'), createdAt: msg.createdAt ?? now() };
@@ -184,7 +251,20 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     return full;
   }, []);
 
-  const deleteConversation = useCallback((id: string) => setData((d) => ({ ...d, conversations: d.conversations.filter((c) => c.id !== id) })), []);
+  const setConversationBackendId = useCallback((id: string, backendId: string) => {
+    setData((d) => ({
+      ...d,
+      conversations: d.conversations.map((c) => c.id === id ? { ...c, backendId } : c),
+    }));
+  }, []);
+
+  const deleteConversation = useCallback((id: string) => {
+    const conversation = dataRef.current.conversations.find((c) => c.id === id);
+    setData((d) => ({ ...d, conversations: d.conversations.filter((c) => c.id !== id) }));
+    if (status === 'online' && conversation?.backendId) {
+      void deleteBackendConversation(conversation.backendId).catch(() => notify('warning', 'No se pudo eliminar del servidor', 'La conversación se eliminó solo de este dispositivo.'));
+    }
+  }, [status, notify]);
 
   const createAnalysis = useCallback((goal: string) => {
     const id = uid('an');
@@ -219,7 +299,14 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   const clearHistory = useCallback(() => {
     setData((d) => ({ ...d, conversations: [], analyses: [], readings: [], tramites: d.tramites.map((t) => ({ ...t, log: [] })) }));
-  }, []);
+    if (status === 'online') {
+      void fetchHistory()
+        .then(async (items) => {
+          if (items) await Promise.all(items.map((item) => deleteHistoryItem(item.id)));
+        })
+        .catch(() => notify('warning', 'No se pudo vaciar todo el historial del servidor', 'Los datos locales se borraron.'));
+    }
+  }, [status, notify]);
 
   const restoreDemoData = useCallback(() => {
     setData(buildDemoData());
@@ -238,6 +325,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       ...data,
       usingDemoData,
       getTramite,
+      startTramite,
       confirmStep,
       undoStep,
       logTramite,
@@ -245,6 +333,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       createConversation,
       addMessage,
       deleteConversation,
+      setConversationBackendId,
       createAnalysis,
       addAnalysisRound,
       updateAnalysis,
@@ -255,7 +344,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       restoreDemoData,
       clearAllData,
     }),
-    [data, usingDemoData, getTramite, confirmStep, undoStep, logTramite, deleteTramite, createConversation, addMessage, deleteConversation, createAnalysis, addAnalysisRound, updateAnalysis, deleteAnalysis, saveReading, deleteReading, clearHistory, restoreDemoData, clearAllData],
+    [data, usingDemoData, getTramite, startTramite, confirmStep, undoStep, logTramite, deleteTramite, createConversation, addMessage, deleteConversation, setConversationBackendId, createAnalysis, addAnalysisRound, updateAnalysis, deleteAnalysis, saveReading, deleteReading, clearHistory, restoreDemoData, clearAllData],
   );
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;

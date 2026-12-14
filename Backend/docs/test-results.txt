@@ -1,0 +1,28 @@
+.............                                                            [100%]
+================================ tests coverage ================================
+_______________ coverage: platform linux, python 3.13.5-final-0 ________________
+
+Name                                   Stmts   Miss  Cover   Missing
+--------------------------------------------------------------------
+app/__init__.py                            0      0   100%
+app/adapters/__init__.py                   0      0   100%
+app/adapters/inbound/__init__.py           0      0   100%
+app/adapters/inbound/http.py             141      4    97%   128-129, 163-164
+app/adapters/outbound/__init__.py          0      0   100%
+app/adapters/outbound/ai.py              103      9    91%   48, 51, 54-55, 57, 75-76, 101-102
+app/adapters/outbound/persistence.py     116      5    96%   38, 91-92, 132, 138
+app/application/__init__.py                0      0   100%
+app/application/ports.py                  28      0   100%
+app/application/prompts.py                 6      0   100%
+app/application/services.py              138      3    98%   84-85, 163
+app/domain/__init__.py                     0      0   100%
+app/domain/model.py                       61      3    95%   42, 52, 71
+app/infrastructure/__init__.py             0      0   100%
+app/infrastructure/config.py              45      3    93%   43, 47-48
+app/infrastructure/container.py           14      0   100%
+app/main.py                               79      6    92%   43, 45, 50-51, 58, 75
+--------------------------------------------------------------------
+TOTAL                                    731     33    95%
+13 passed in 1.84s
+
+Migración inicial: alembic upgrade head; alembic current -> 0001 (head) en SQLite temporal.

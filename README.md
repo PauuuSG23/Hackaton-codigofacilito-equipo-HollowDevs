@@ -1,6 +1,76 @@
 # Hackaton-codigofacilito-equipo-HollowDevs
 IncluIA | Asistente de inclusión digital con Amazon Bedrock y Nova 2 Lite que guía a adultos mayores y personas con dificultades tecnológicas mediante capturas, instrucciones paso a paso y voz. Hackatón Código Facilito 2026, Reto 3. Equipo: Jhon Sebastián Medina Garzón, María Paula Salamanca Gómez y Julian Felipe Peralta Becerra.
 
+
+## Aplicación desplegada
+
+**Demo oficial:** https://18.222.188.48
+
+IncluIA se encuentra desplegado en Amazon Web Services mediante Amazon EC2, Docker y Nginx, con acceso público mediante HTTPS.
+
+## Funcionalidades principales
+
+- Asistente conversacional con inteligencia artificial.
+- Análisis multimodal de imágenes y capturas de pantalla.
+- Orientación paso a paso para trámites digitales.
+- Síntesis de voz mediante Amazon Polly.
+- Reconocimiento de voz mediante Faster Whisper.
+- Historial de conversaciones.
+- Gestión de sesiones y privacidad.
+- Accesibilidad visual y diseño responsive.
+- Persistencia de datos mediante Amazon DynamoDB.
+
+## Arquitectura de producción
+
+Usuario → HTTPS → Nginx → React y FastAPI.
+
+El backend utiliza una arquitectura hexagonal basada en dominio, aplicación, infraestructura y adaptadores.
+
+## Tecnologías e infraestructura
+
+| Tecnología | Responsabilidad |
+|---|---|
+| React y TypeScript | Interfaz de usuario. |
+| FastAPI y Python | Backend y API REST. |
+| Amazon Bedrock | Inteligencia artificial generativa. |
+| Amazon Nova 2 Lite | Procesamiento multimodal. |
+| Amazon Polly | Síntesis de voz. |
+| Amazon DynamoDB | Persistencia de datos. |
+| Amazon EC2 | Alojamiento en la nube. |
+| AWS IAM | Gestión de permisos. |
+| Amazon EBS | Almacenamiento cifrado. |
+| Faster Whisper | Reconocimiento de voz. |
+| Docker | Contenedorización del backend. |
+| Nginx | Servidor web y proxy inverso. |
+| Let's Encrypt | Certificados HTTPS. |
+
+## Seguridad y pruebas
+
+- 77 pruebas automatizadas del backend aprobadas.
+- 24 pruebas automatizadas del frontend aprobadas.
+- 101 pruebas automatizadas aprobadas en total antes del despliegue.
+- Comunicación cifrada mediante HTTPS.
+- Acceso a servicios AWS mediante roles IAM.
+- Validación de archivos y datos de entrada.
+- Límites de solicitudes.
+- Protección de sesiones y conversaciones.
+- Renovación automática del certificado HTTPS.
+- Acceso verificado desde computador y celular.
+
+## Despliegue reproducible
+
+Los archivos de producción se encuentran en:
+
+- Backend/Dockerfile.production
+- compose.production.yml
+- deploy/nginx.conf
+- deploy/reload-nginx.sh
+- deploy/production.env.example
+
+Consulta la [guía de despliegue](deploy/README.md).
+
+La aplicación funciona independientemente de los computadores de los integrantes del equipo.
+
 ## Frontend — IncluIA
 
 El frontend de IncluIA está orientado al desarrollo de una interfaz web accesible, responsive y modular, aplicando principios de diseño UI/UX, buenas prácticas de ingeniería de software y estándares de calidad. Su arquitectura facilita la reutilización de componentes, el mantenimiento y la integración con servicios de inteligencia artificial mediante Amazon Web Services (AWS).

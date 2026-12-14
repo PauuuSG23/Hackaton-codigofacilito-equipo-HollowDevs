@@ -1,7 +1,9 @@
-import { useMemo } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useAppData } from '../contexts/AppDataContext';
 import type { ActivityStatus, HistoryItem, TramiteStatus } from '../types';
 import { minutesBetween, toPlainText } from '../utils/format';
+import { useBackend } from '../contexts/BackendContext';
+import { fetchHistory } from '../services';
 
 const tramiteStatus: Record<TramiteStatus, ActivityStatus> = {
   completado: 'completada',
@@ -14,6 +16,15 @@ export const progressOf = (completed: number, total: number) => (total === 0 ? 0
 /** Une conversaciones, análisis, lecturas y trámites en un único historial. */
 export function useHistoryItems(): HistoryItem[] {
   const { conversations, analyses, readings, tramites } = useAppData();
+  const { status } = useBackend();
+  const [remoteItems, setRemoteItems] = useState<HistoryItem[]>([]);
+
+  useEffect(() => {
+    if (status !== 'online') return;
+    void fetchHistory()
+      .then((items) => setRemoteItems(items ?? []))
+      .catch(() => setRemoteItems([]));
+  }, [status]);
 
   return useMemo(() => {
     const items: HistoryItem[] = [];
@@ -110,6 +121,10 @@ export function useHistoryItems(): HistoryItem[] {
       });
     });
 
+    if (status === 'online' && remoteItems.length > 0) {
+      items.length = 0;
+      items.push(...remoteItems);
+    }
     return items.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
-  }, [conversations, analyses, readings, tramites]);
+  }, [conversations, analyses, readings, tramites, status, remoteItems]);
 }

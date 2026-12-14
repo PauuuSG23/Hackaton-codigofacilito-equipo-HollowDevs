@@ -17,7 +17,7 @@ const variants: Record<ButtonVariant, string> = {
     'border border-line-strong bg-surface text-accent shadow-soft hover:border-primary hover:bg-lavender-light active:bg-lavender',
   soft: 'bg-lavender text-accent hover:bg-lavender/70 active:bg-lavender',
   ghost: 'text-ink hover:bg-lavender-light active:bg-lavender',
-  danger: 'bg-danger text-white shadow-soft hover:brightness-110 active:brightness-95',
+  danger: 'bg-danger text-white dark:text-[#1E1B4B] shadow-soft hover:brightness-110 active:brightness-95',
   'danger-outline': 'border border-danger/40 bg-surface text-danger hover:bg-danger-bg active:bg-danger-bg',
 };
 

@@ -104,7 +104,7 @@ function CompletionView({ t, onReview }: { t: Tramite; onReview: () => void }) {
 export function TramiteGuidePage() {
   const { id = '' } = useParams();
   const navigate = useNavigate();
-  const { getTramite, confirmStep, undoStep, logTramite } = useAppData();
+  const { getTramite, confirmStep, undoStep, logTramite, usingDemoData } = useAppData();
   const { settings } = useAccessibility();
   const { notify } = useToast();
   const t = getTramite(id);
@@ -114,6 +114,8 @@ export function TramiteGuidePage() {
   const [reviewing, setReviewing] = useState(false);
   const [helpOpen, setHelpOpen] = useState(false);
   const [confirmFinish, setConfirmFinish] = useState(false);
+  const [savingStep, setSavingStep] = useState(false);
+  const savingRef = useRef(false);
   const [image, setImage] = useState<PreparedImage | null>(null);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
@@ -158,20 +160,29 @@ export function TramiteGuidePage() {
   const isLast = view === total - 1;
   const pct = progressOf(t.completedSteps, total);
 
-  const confirmCurrent = () => {
-    if (isLast) {
-      setConfirmFinish(true);
-      return;
-    }
-    confirmStep(t.id);
-    notify('success', `Paso ${view + 1} confirmado`, '¡Muy bien! Vamos con el siguiente.');
-    setView(view + 1);
+  const confirmCurrent = async () => {
+    if (savingRef.current) return;
+    if (isLast) { setConfirmFinish(true); return; }
+    savingRef.current = true;
+    setSavingStep(true);
+    try {
+      if (await confirmStep(t.id)) {
+        notify('success', `Paso ${view + 1} confirmado`, '¡Muy bien! Vamos con el siguiente.');
+        setView(view + 1);
+      }
+    } finally { savingRef.current = false; setSavingStep(false); }
   };
 
-  const finish = () => {
-    confirmStep(t.id);
-    setConfirmFinish(false);
-    setReviewing(false);
+  const finish = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSavingStep(true);
+    try {
+      if (await confirmStep(t.id)) {
+        setConfirmFinish(false);
+        setReviewing(false);
+      }
+    } finally { savingRef.current = false; setSavingStep(false); }
   };
 
   const saveAndExit = () => {
@@ -354,7 +365,7 @@ export function TramiteGuidePage() {
             )}
             <div className="grid gap-3 sm:grid-cols-2">
               {isCurrent ? (
-                <Button size="lg" icon={CheckCircle2} onClick={confirmCurrent} className="sm:col-span-2">
+                <Button size="lg" icon={CheckCircle2} onClick={confirmCurrent} loading={savingStep} className="sm:col-span-2">
                   {isLast ? 'Ya lo hice, terminar' : 'Ya lo hice, continuar'}
                 </Button>
               ) : (
@@ -374,7 +385,7 @@ export function TramiteGuidePage() {
                 Volver al resumen final
               </Button>
             )}
-            {isDone && view === t.completedSteps - 1 && (
+            {usingDemoData && isDone && view === t.completedSteps - 1 && (
               <button type="button" onClick={() => { undoStep(t.id); setReviewing(false); }} className="mt-3 inline-flex min-h-[44px] items-center gap-2 text-sm font-semibold text-accent underline underline-offset-2">
                 <Undo2 className="h-4 w-4" aria-hidden /> Marcar este paso como no realizado
               </button>
@@ -425,7 +436,7 @@ export function TramiteGuidePage() {
         confirmLabel="Sí, ya lo terminé"
         cancelLabel="Todavía no"
         onConfirm={finish}
-        onCancel={() => setConfirmFinish(false)}
+        onCancel={() => { if (!savingRef.current) setConfirmFinish(false); }}
       />
     </div>
   );

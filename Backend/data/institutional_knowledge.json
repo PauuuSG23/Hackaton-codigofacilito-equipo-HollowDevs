@@ -1,0 +1,87 @@
+[
+  {
+    "id": "sena-formacion-gratuita",
+    "institution": "Servicio Nacional de Aprendizaje (SENA)",
+    "topic": "Gratuidad de formación",
+    "verified_information": "La formación titulada y complementaria ofrecida por el SENA es gratuita.",
+    "official_url": "https://oferta.senasofiaplus.edu.co/",
+    "verified_at": null,
+    "scope": "Inscripción y formación de cursos ofrecidos en canales oficiales del SENA.",
+    "status": "verified",
+    "exceptions": [],
+    "keywords": [
+      "sena",
+      "sofía plus",
+      "sofia plus",
+      "matrícula",
+      "matricula",
+      "curso",
+      "inscripción",
+      "inscripcion",
+      "formación",
+      "formacion"
+    ]
+  },
+  {
+    "id": "sena-canales-inscripcion",
+    "institution": "Servicio Nacional de Aprendizaje (SENA)",
+    "topic": "Canales oficiales de inscripción",
+    "verified_information": "Utiliza únicamente Sofia Plus y los canales oficiales publicados por el SENA. Evita intermediarios que soliciten pagos o datos sensibles.",
+    "official_url": "https://oferta.senasofiaplus.edu.co/",
+    "verified_at": null,
+    "scope": "Orientación general para consultar cursos e inscripciones.",
+    "status": "verified",
+    "exceptions": [],
+    "keywords": [
+      "sena",
+      "sofía plus",
+      "sofia plus",
+      "inscripción",
+      "inscripcion",
+      "curso",
+      "intermediario",
+      "estafa"
+    ]
+  },
+  {
+    "id": "whatsapp-web-vinculacion-qr",
+    "institution": "WhatsApp",
+    "topic": "Vinculación de WhatsApp Web mediante QR",
+    "verified_information": "Para vincular WhatsApp Web por QR, abre https://web.whatsapp.com/ en el navegador del computador. El código QR se muestra en la pantalla del computador. Abre WhatsApp en el teléfono principal, entra en Dispositivos vinculados y elige Vincular un dispositivo. Usa el escáner de WhatsApp del teléfono para leer el QR de la pantalla del computador. No necesitas la cámara del computador para este método. Espera a que se vincule la sesión. Escanea únicamente códigos de sitios oficiales y no compartas códigos de verificación.",
+    "official_url": "https://faq.whatsapp.com/1317564962315842/?cms_platform=android&helpref=platform_switcher&locale=es_LA",
+    "verified_at": "2026-12-13",
+    "scope": "Vinculación por QR desde el teléfono principal a WhatsApp Web.",
+    "status": "verified",
+    "exceptions": [
+      "También existe un método de vinculación con número de teléfono; no lo mezcles con los pasos del método QR."
+    ],
+    "keywords": [
+      "whatsapp web",
+      "web.whatsapp.com",
+      "whatsapp desde",
+      "whatsapp en un computador",
+      "whatsapp en el computador",
+      "whatsapp en mi computador",
+      "whatsapp en la computadora",
+      "whatsapp en el pc",
+      "whatsapp en pc",
+      "vincular whatsapp",
+      "whatsapp por qr"
+    ]
+  },
+  {
+    "id": "gmail-adjuntar-archivos",
+    "institution": "Google Gmail",
+    "topic": "Adjuntar archivos en Gmail desde un computador",
+    "verified_information": "En Gmail para computador, abre https://mail.google.com/, redacta un correo y haz clic en el botón Adjuntar archivos, identificado por un clip. Selecciona el archivo y confirma la selección. La papelera no adjunta archivos: sirve para eliminar o descartar.",
+    "official_url": "https://support.google.com/mail/answer/6584",
+    "verified_at": "2026-12-13",
+    "scope": "Gmail en el navegador del computador; las ubicaciones pueden cambiar en teléfonos.",
+    "status": "verified",
+    "exceptions": [],
+    "keywords": [
+      "gmail",
+      "mail.google.com"
+    ]
+  }
+]
