@@ -1,6 +1,7 @@
 import { Loader2, Mic, MicOff, Paperclip, SendHorizontal, X } from 'lucide-react';
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useToast } from '../../contexts/ToastContext';
+import { useSpeech } from '../../hooks/useSpeech';
 import { useSpeechRecognition } from '../../hooks/useSpeechRecognition';
 import { cn } from '../../utils/cn';
 import { formatBytes } from '../../utils/format';
@@ -25,6 +26,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
   const taRef = useRef<HTMLTextAreaElement>(null);
   const inputId = useId();
   const { notify } = useToast();
+  const speech = useSpeech();
   const rec = useSpeechRecognition((t) => setText((prev) => (prev ? `${prev} ${t}` : t)));
 
   useEffect(() => setText(initialText), [initialText]);
@@ -62,8 +64,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
   const submit = async (e?: FormEvent) => {
     e?.preventDefault();
     const t = text.trim();
-    if ((!t && !image) || busy) return;
-    if (rec.listening) rec.stop();
+    if ((!t && !image) || busy || rec.busy) return;
     const img = image ?? undefined;
     setText('');
     setImage(null);
@@ -78,7 +79,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
     }
   };
 
-  const canSend = (text.trim().length > 0 || !!image) && !busy;
+  const canSend = (text.trim().length > 0 || !!image) && !busy && !rec.busy;
 
   return (
     <form onSubmit={submit} className={cn('relative w-full min-w-0', className)} aria-label="Enviar mensaje al asistente">
@@ -124,7 +125,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
           value={rec.listening && rec.interim ? `${text}${text ? ' ' : ''}${rec.interim}` : text}
           onChange={(e) => setText(e.target.value)}
           onKeyDown={onKeyDown}
-          placeholder={rec.listening ? 'Te escucho… habla con calma' : placeholder}
+          placeholder={rec.listening ? 'Te escucho… habla con calma' : rec.phase === 'processing' ? 'Convirtiendo tu voz en texto…' : placeholder}
           autoFocus={autoFocus}
           className="min-h-[48px] min-w-0 flex-1 resize-none bg-transparent px-2 py-3 text-lg text-ink outline-none placeholder:text-muted focus-visible:outline-none"
           aria-describedby={`${inputId}-hint`}
@@ -135,8 +136,8 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
 
         <button
           type="button"
-          onClick={rec.toggle}
-          disabled={!rec.supported}
+          onClick={() => { if (!rec.listening) speech.stop(); void rec.toggle(); }}
+          disabled={!rec.supported || !!busy || (rec.busy && !rec.listening)}
           aria-pressed={rec.listening}
           title={rec.supported ? (rec.listening ? 'Detener dictado' : 'Dictar por voz') : 'Tu navegador no permite el dictado por voz'}
           aria-label={rec.supported ? (rec.listening ? 'Detener dictado por voz' : 'Dictar mensaje por voz') : 'Dictado por voz no disponible en este navegador'}
@@ -145,7 +146,7 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
             rec.listening ? 'recording border-danger bg-danger text-white' : 'border-line bg-lavender-light text-accent hover:bg-lavender',
           )}
         >
-          {rec.supported ? <Mic className="h-5 w-5" aria-hidden /> : <MicOff className="h-5 w-5" aria-hidden />}
+          {rec.phase === 'processing' || rec.phase === 'requesting' ? <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> : rec.supported ? <Mic className="h-5 w-5" aria-hidden /> : <MicOff className="h-5 w-5" aria-hidden />}
         </button>
         <button
           type="submit"
@@ -156,10 +157,13 @@ export function ChatComposer({ onSend, busy, placeholder = 'Escribe tu mensaje..
           {busy ? <Loader2 className="h-6 w-6 animate-spin" aria-hidden /> : <SendHorizontal className="h-6 w-6 -rotate-[30deg]" aria-hidden />}
         </button>
       </div>
-      {rec.listening && (
-        <p className="mt-2 text-sm font-semibold text-danger" role="status">
-          ● Grabando… pulsa el micrófono para terminar.
-        </p>
+      {rec.busy && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-sm">
+          <p className={cn('font-semibold', rec.listening ? 'text-danger' : 'text-muted')} role="status">
+            {rec.listening ? '● Grabando… pulsa el micrófono para terminar (máximo 1 minuto).' : rec.phase === 'requesting' ? 'Solicitando permiso para usar el micrófono…' : 'Convirtiendo tu voz en texto…'}
+          </p>
+          <button type="button" onClick={rec.cancel} className="min-h-11 rounded-xl px-3 text-accent underline">Cancelar dictado</button>
+        </div>
       )}
     </form>
   );

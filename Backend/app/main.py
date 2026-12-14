@@ -11,6 +11,8 @@ from app.domain.model import AppError
 from app.infrastructure.config import Settings
 from app.infrastructure.container import Container
 from app.adapters.inbound.http import router
+from app.adapters.inbound.voice import voice_router
+from app.adapters.inbound.dictation import dictation_router
 
 
 class JsonFormatter(logging.Formatter):
@@ -80,6 +82,8 @@ def create_app(settings=None):
         result=checks(request); ok=all(result.values())
         return JSONResponse({'status':'ready' if ok else 'unavailable','dependencies':result},status_code=200 if ok else 503)
     app.include_router(router)
+    app.include_router(voice_router)
+    app.include_router(dictation_router)
     app.add_middleware(CORSMiddleware,allow_origins=s.cors_allowed_origins,allow_methods=['GET','POST','PATCH','DELETE','OPTIONS'],allow_headers=['Authorization','Content-Type'],expose_headers=['X-Request-ID'])
     return app
 

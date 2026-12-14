@@ -1,94 +1,99 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useAccessibility } from '../contexts/AccessibilityContext';
+import { MAX_AUDIO_BYTES, MAX_RECORDING_MS, transcribeRecording } from '../services/dictationService';
 
-/* Tipos mínimos: la Web Speech API de reconocimiento no está en lib.dom de TypeScript. */
-interface RecognitionResultEvent {
-  resultIndex: number;
-  results: ArrayLike<{ isFinal: boolean; 0: { transcript: string } }>;
+export const recognitionSupported = typeof window !== 'undefined' &&
+  typeof MediaRecorder !== 'undefined' && !!navigator.mediaDevices?.getUserMedia;
+
+type Phase = 'idle' | 'requesting' | 'recording' | 'processing';
+type Job = { controller: AbortController; stream?: MediaStream; recorder?: MediaRecorder; timer?: ReturnType<typeof setTimeout> };
+
+function release(job: Job) {
+  if (job.timer !== undefined) clearTimeout(job.timer);
+  job.stream?.getTracks().forEach(track => track.stop());
 }
-interface Recognition {
-  lang: string;
-  continuous: boolean;
-  interimResults: boolean;
-  start: () => void;
-  stop: () => void;
-  abort: () => void;
-  onresult: ((e: RecognitionResultEvent) => void) | null;
-  onerror: ((e: { error: string }) => void) | null;
-  onend: (() => void) | null;
-}
-type RecognitionCtor = new () => Recognition;
 
-const getCtor = (): RecognitionCtor | undefined => {
-  if (typeof window === 'undefined') return undefined;
-  const w = window as unknown as { SpeechRecognition?: RecognitionCtor; webkitSpeechRecognition?: RecognitionCtor };
-  return w.SpeechRecognition ?? w.webkitSpeechRecognition;
-};
-
-export const recognitionSupported = !!getCtor();
-
-const ERRORS: Record<string, string> = {
-  'not-allowed': 'No tenemos permiso para usar el micrófono. Actívalo en la configuración del navegador.',
-  'service-not-allowed': 'No tenemos permiso para usar el micrófono. Actívalo en la configuración del navegador.',
-  'no-speech': 'No escuchamos nada. Pulsa el micrófono e inténtalo de nuevo hablando cerca.',
-  'audio-capture': 'No encontramos un micrófono conectado.',
-  network: 'El dictado por voz necesita conexión a internet.',
-};
-
-/** Dictado por voz. `onFinal` recibe el texto reconocido. */
 export function useSpeechRecognition(onFinal: (text: string) => void) {
-  const { settings } = useAccessibility();
-  const [listening, setListening] = useState(false);
-  const [interim, setInterim] = useState('');
+  const [phase, setPhase] = useState<Phase>('idle');
   const [error, setError] = useState<string | null>(null);
-  const recRef = useRef<Recognition | null>(null);
-  const cbRef = useRef(onFinal);
-  cbRef.current = onFinal;
+  const active = useRef<Job | null>(null);
+  const callback = useRef(onFinal);
+  callback.current = onFinal;
 
-  useEffect(() => () => recRef.current?.abort(), []);
+  const discard = useCallback(() => {
+    const job = active.current;
+    active.current = null;
+    if (!job) return;
+    job.controller.abort();
+    if (job.recorder?.state === 'recording') job.recorder.stop();
+    release(job);
+  }, []);
+  useEffect(() => discard, [discard]);
 
-  const start = useCallback(() => {
-    const Ctor = getCtor();
-    if (!Ctor) {
-      setError('Tu navegador no permite el dictado por voz. Prueba con Chrome o Edge.');
-      return;
-    }
+  const cancel = useCallback(() => {
+    discard();
+    setPhase('idle');
+  }, [discard]);
+
+  const start = useCallback(async () => {
+    if (active.current) return;
+    if (!recognitionSupported) { setError('El micrófono requiere un navegador compatible y HTTPS o localhost.'); return; }
+    const job: Job = { controller: new AbortController() };
+    active.current = job;
     setError(null);
-    const rec = new Ctor();
-    rec.lang = settings.language;
-    rec.continuous = false;
-    rec.interimResults = true;
-    rec.onresult = (e) => {
-      let finalText = '';
-      let partial = '';
-      for (let i = e.resultIndex; i < e.results.length; i++) {
-        const r = e.results[i];
-        if (r.isFinal) finalText += r[0].transcript;
-        else partial += r[0].transcript;
-      }
-      setInterim(partial);
-      if (finalText) cbRef.current(finalText.trim());
+    setPhase('requesting');
+    const current = () => active.current === job && !job.controller.signal.aborted;
+    const fail = (message: string) => {
+      if (!current()) return;
+      discard();
+      setPhase('idle');
+      setError(message);
     };
-    rec.onerror = (e) => {
-      if (e.error !== 'aborted') setError(ERRORS[e.error] ?? 'No pudimos usar el micrófono. Inténtalo de nuevo.');
-    };
-    rec.onend = () => {
-      setListening(false);
-      setInterim('');
-    };
-    recRef.current = rec;
     try {
-      rec.start();
-      setListening(true);
-    } catch {
-      setListening(false);
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true }, video: false });
+      job.stream = stream;
+      if (!current()) { release(job); return; }
+      const mimeType = ['audio/webm;codecs=opus', 'audio/mp4', 'audio/ogg;codecs=opus'].find(m => MediaRecorder.isTypeSupported(m));
+      const recorder = new MediaRecorder(stream, { ...(mimeType ? { mimeType } : {}), audioBitsPerSecond: 64000 });
+      job.recorder = recorder;
+      const chunks: Blob[] = [];
+      let bytes = 0;
+      recorder.ondataavailable = event => {
+        if (!current() || !event.data.size) return;
+        bytes += event.data.size;
+        if (bytes > MAX_AUDIO_BYTES) { fail('La grabación es demasiado grande.'); return; }
+        chunks.push(event.data);
+      };
+      recorder.onerror = () => fail('No pudimos grabar el audio. Inténtalo de nuevo.');
+      recorder.onstop = async () => {
+        release(job);
+        if (!current()) return;
+        setPhase('processing');
+        try {
+          const blob = new Blob(chunks, { type: recorder.mimeType || chunks[0]?.type || 'audio/webm' });
+          const text = await transcribeRecording(blob, job.controller.signal);
+          if (current()) callback.current(text);
+        } catch (err) {
+          if (current()) setError(err instanceof Error ? err.message : 'No pudimos transcribir el audio.');
+        } finally {
+          if (current()) { active.current = null; setPhase('idle'); }
+        }
+      };
+      recorder.start(500);
+      setPhase('recording');
+      job.timer = setTimeout(() => { if (current() && recorder.state === 'recording') { setPhase('processing'); recorder.stop(); } }, MAX_RECORDING_MS);
+    } catch (err) {
+      const name = err instanceof DOMException ? err.name : '';
+      fail(name === 'NotAllowedError' ? 'Permite el acceso al micrófono en el navegador.' : name === 'NotFoundError' ? 'No encontramos un micrófono conectado.' : 'No pudimos iniciar el micrófono.');
     }
-  }, [settings.language]);
+  }, [discard]);
 
   const stop = useCallback(() => {
-    recRef.current?.stop();
-    setListening(false);
+    const job = active.current;
+    if (job?.recorder?.state === 'recording') {
+      setPhase('processing');
+      job.recorder.stop();
+    }
   }, []);
-
-  return { supported: recognitionSupported, listening, interim, error, start, stop, toggle: listening ? stop : start, clearError: () => setError(null) };
+  const listening = phase === 'recording';
+  return { supported: recognitionSupported, listening, interim: '', phase, busy: phase !== 'idle', error, start, stop, cancel, toggle: listening ? stop : start, clearError: () => setError(null) };
 }
